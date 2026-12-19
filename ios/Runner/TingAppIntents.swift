@@ -1,9 +1,8 @@
 import AppIntents
 import Foundation
-import UniformTypeIdentifiers
 
 /// Thin iOS 16+ AppIntents & AppShortcutsProvider (PRD Section 4.3).
-/// Every intent writes raw inputs into the shared App Groups queue (`group.com.ting.app`)
+/// Every intent writes raw inputs into the shared App Groups container
 /// and hands off to Flutter's single `IngestionPipeline`. Zero parsing logic lives here.
 @available(iOS 16.0, *)
 struct CaptureReceiptIntent: AppIntent {
@@ -15,11 +14,14 @@ struct CaptureReceiptIntent: AppIntent {
 
     @Parameter(
         title: "Receipt Image",
-        supportedTypeIdentifiers: [UTType.image.identifier, UTType.pdf.identifier]
+        supportedTypeIdentifiers: ["public.image", "com.adobe.pdf"]
     )
-    var image: IntentFile
+    var image: IntentFile?
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let image else {
+            return .result(dialog: "Opened Ting to scan a receipt.")
+        }
         let ext = image.filename.split(separator: ".").last.map(String.init) ?? "jpg"
         guard let savedPath = TingAppGroupQueue.shared.writeMediaDataToSharedContainer(
             image.data,
@@ -110,55 +112,33 @@ struct QuickLogExpenseIntent: AppIntent {
     }
 }
 
-@available(iOS 16.0, *)
+@available(iOS 17.0, *)
 struct TingAppShortcutsProvider: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        if #available(iOS 17.0, *) {
-            AppShortcut(
-                intent: CaptureReceiptIntent(),
-                phrases: [
-                    "Scan receipt in \(.applicationName)",
-                    "Log screenshot with \(.applicationName)",
-                ],
-                shortTitle: "Ting — Log Screenshot",
-                systemImageName: "doc.text.viewfinder"
-            )
-            AppShortcut(
-                intent: IngestRawTextIntent(),
-                phrases: [
-                    "Log transaction text in \(.applicationName)",
-                ],
-                shortTitle: "Log Text",
-                systemImageName: "text.bubble"
-            )
-            AppShortcut(
-                intent: QuickLogExpenseIntent(),
-                phrases: [
-                    "Quick log expense in \(.applicationName)",
-                ],
-                shortTitle: "Quick Entry",
-                systemImageName: "plus.circle"
-            )
-        } else {
-            AppShortcut(
-                intent: CaptureReceiptIntent(),
-                phrases: [
-                    "Scan receipt in \(.applicationName)",
-                    "Log screenshot with \(.applicationName)",
-                ]
-            )
-            AppShortcut(
-                intent: IngestRawTextIntent(),
-                phrases: [
-                    "Log transaction text in \(.applicationName)",
-                ]
-            )
-            AppShortcut(
-                intent: QuickLogExpenseIntent(),
-                phrases: [
-                    "Quick log expense in \(.applicationName)",
-                ]
-            )
-        }
+        AppShortcut(
+            intent: CaptureReceiptIntent(),
+            phrases: [
+                "Scan receipt in \(.applicationName)",
+                "Log screenshot with \(.applicationName)",
+            ],
+            shortTitle: "Log Screenshot",
+            systemImageName: "doc.text.viewfinder"
+        )
+        AppShortcut(
+            intent: IngestRawTextIntent(),
+            phrases: [
+                "Log transaction text in \(.applicationName)",
+            ],
+            shortTitle: "Log Text",
+            systemImageName: "text.bubble"
+        )
+        AppShortcut(
+            intent: QuickLogExpenseIntent(),
+            phrases: [
+                "Quick log expense in \(.applicationName)",
+            ],
+            shortTitle: "Quick Entry",
+            systemImageName: "plus.circle"
+        )
     }
 }
