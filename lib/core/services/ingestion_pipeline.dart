@@ -1,0 +1,305 @@
+import 'package:drift/drift.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../database/database_provider.dart';
+import '../database/default_seeds.dart';
+import '../database/ting_database.dart';
+import '../models/domain_enums.dart';
+import '../models/raw_input.dart';
+import '../parser/auto_categorizer.dart';
+import '../parser/deduplicator.dart';
+import '../parser/transaction_parser.dart';
+
+/// Outcome returned after executing `IngestionPipeline.ingest`.
+class IngestionResult {
+  const IngestionResult({
+    required this.rawLogId,
+    required this.status,
+    this.transactionId,
+    this.errorReason,
+    this.wasTier2Merged = false,
+  });
+
+  final String rawLogId;
+  final RawLogStatus status;
+  final String? transactionId;
+  final String? errorReason;
+  final bool wasTier2Merged;
+}
+
+/// Shared single-brain ingestion orchestrator (AGENTS.md Section 3).
+/// Every non-manual capture channel hands a [RawInput] here; every attempt is
+/// recorded in `raw_logs` and flows through Parser -> Deduplicator -> AutoCategorizer.
+class IngestionPipeline {
+  IngestionPipeline({
+    required TingDatabase database,
+    this.parser = const TransactionParser(),
+    this.deduplicator = const Deduplicator(),
+    this.categorizer = const AutoCategorizer(),
+    Uuid? uuid,
+  })  : _db = database,
+        _uuid = uuid ?? const Uuid();
+
+  final TingDatabase _db;
+  final TransactionParser parser;
+  final Deduplicator deduplicator;
+  final AutoCategorizer categorizer;
+  final Uuid _uuid;
+
+  /// Processes a single [RawInput] end-to-end with mandatory `raw_logs` auditability.
+  Future<IngestionResult> ingest(RawInput input) async {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final rawLogId = _uuid.v4();
+    final normalizedSource = TransactionParser.normalizeSourceApp(
+      input.sourceApp,
+      input.rawText,
+    );
+    final rawHash = Deduplicator.computeRawHash(
+      sourceApp: normalizedSource,
+      rawText: input.rawText,
+      timestamp: input.timestamp,
+    );
+
+    // 1. Always insert pending audit log first so no event is silently lost.
+    await _db.insertRawLog(
+      RawLogsCompanion.insert(
+        id: rawLogId,
+        sourceApp: normalizedSource,
+        captureMethod: input.captureMethod.dbValue,
+        rawText: input.rawText,
+        externalRef: Value(input.externalRef),
+        rawHash: rawHash,
+        status: RawLogStatus.pending.dbValue,
+        createdAt: nowMs,
+      ),
+    );
+
+    return _processExistingRawLog(
+      rawLogId: rawLogId,
+      input: input,
+      normalizedSource: normalizedSource,
+      rawHash: rawHash,
+      nowMs: nowMs,
+    );
+  }
+
+  /// Re-runs the parser/dedup/categorizer pipeline on an existing failed [RawLog].
+  Future<IngestionResult> reparseRawLog(RawLog log) async {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final input = RawInput(
+      sourceApp: log.sourceApp,
+      rawText: log.rawText,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(log.createdAt, isUtc: true)
+          .toLocal(),
+      captureMethod: CaptureMethod.fromDb(log.captureMethod),
+      externalRef: log.externalRef,
+    );
+    return _processExistingRawLog(
+      rawLogId: log.id,
+      input: input,
+      normalizedSource: log.sourceApp,
+      rawHash: log.rawHash,
+      nowMs: nowMs,
+    );
+  }
+
+  /// Re-runs all currently `failed` logs and returns how many newly parsed.
+  Future<int> reparseAllFailed() async {
+    final failedLogs = await _db.getFailedRawLogs();
+    var newlyParsed = 0;
+    for (final log in failedLogs) {
+      final result = await reparseRawLog(log);
+      if (result.status == RawLogStatus.parsed) {
+        newlyParsed++;
+      }
+    }
+    return newlyParsed;
+  }
+
+  Future<IngestionResult> _processExistingRawLog({
+    required String rawLogId,
+    required RawInput input,
+    required String normalizedSource,
+    required String rawHash,
+    required int nowMs,
+  }) async {
+    // 2. Tier-1 exact replay check (raw_hash or external_ref).
+    final priorLog = await _db.findRawLogByHashOrExternalRef(
+      rawHash: rawHash,
+      externalRef: input.externalRef,
+    );
+    if (priorLog != null && priorLog.id != rawLogId) {
+      await _db.updateRawLog(
+        rawLogId,
+        RawLogsCompanion(
+          status: Value(RawLogStatus.duplicate.dbValue),
+          transactionId: Value(priorLog.transactionId),
+          errorReason: const Value('Exact duplicate replay'),
+        ),
+      );
+      return IngestionResult(
+        rawLogId: rawLogId,
+        status: RawLogStatus.duplicate,
+        transactionId: priorLog.transactionId,
+      );
+    }
+
+    // 3. Deterministic pure-Dart parsing.
+    final outcome = parser.parse(input);
+    switch (outcome) {
+      case ParseIgnored(:final reason):
+        await _db.updateRawLog(
+          rawLogId,
+          RawLogsCompanion(
+            status: Value(RawLogStatus.ignored.dbValue),
+            errorReason: Value(reason),
+          ),
+        );
+        return IngestionResult(
+          rawLogId: rawLogId,
+          status: RawLogStatus.ignored,
+          errorReason: reason,
+        );
+
+      case ParseFailed(:final reason):
+        await _db.updateRawLog(
+          rawLogId,
+          RawLogsCompanion(
+            status: Value(RawLogStatus.failed.dbValue),
+            errorReason: Value(reason),
+          ),
+        );
+        return IngestionResult(
+          rawLogId: rawLogId,
+          status: RawLogStatus.failed,
+          errorReason: reason,
+        );
+
+      case ParseSuccess(:final transaction):
+        // 4. Tier-2 cross-channel ±5 min deduplication.
+        final txMs = transaction.timestamp.toUtc().millisecondsSinceEpoch;
+        final windowMs = Deduplicator.crossChannelWindow.inMilliseconds;
+        final nearbyRows = await _db.findTransactionsInDedupWindow(
+          amount: transaction.amount,
+          type: transaction.type.dbValue,
+          minTimestampMs: txMs - windowMs,
+          maxTimestampMs: txMs + windowMs,
+        );
+        final candidates = nearbyRows
+            .map(
+              (r) => DedupCandidate(
+                id: r.id,
+                amount: r.amount,
+                type: TransactionType.fromDb(r.type),
+                merchant: r.merchant,
+                sourceApp: r.sourceApp,
+                timestampMs: r.timestamp,
+                rawHash: r.rawHash,
+              ),
+            )
+            .toList();
+
+        final tier2 = deduplicator.findTier2Match(
+          incoming: transaction,
+          windowCandidates: candidates,
+        );
+
+        if (tier2 != null) {
+          if (tier2.hasEnrichment) {
+            await _db.updateTransactionFields(
+              tier2.existingTransactionId,
+              TransactionsCompanion(
+                sourceApp: tier2.enrichedSourceApp != null
+                    ? Value(tier2.enrichedSourceApp!)
+                    : const Value.absent(),
+                merchant: tier2.enrichedMerchant != null
+                    ? Value(tier2.enrichedMerchant!)
+                    : const Value.absent(),
+                updatedAt: Value(nowMs),
+              ),
+            );
+          }
+
+          await _db.updateRawLog(
+            rawLogId,
+            RawLogsCompanion(
+              status: Value(RawLogStatus.duplicate.dbValue),
+              transactionId: Value(tier2.existingTransactionId),
+              errorReason: const Value('Merged with nearby transaction'),
+            ),
+          );
+          return IngestionResult(
+            rawLogId: rawLogId,
+            status: RawLogStatus.duplicate,
+            transactionId: tier2.existingTransactionId,
+            wasTier2Merged: true,
+          );
+        }
+
+        // 5. Auto-categorization against user/default keyword rules.
+        final ruleRows = await _db.getAllCategoryRules();
+        final specs = ruleRows
+            .map(
+              (r) => CategoryRuleSpec(
+                id: r.id,
+                categoryId: r.categoryId,
+                pattern: r.pattern,
+                isRegex: r.isRegex,
+                priority: r.priority,
+              ),
+            )
+            .toList();
+
+        final match = categorizer.match(
+          merchant: transaction.merchant,
+          rawText: input.rawText,
+          rules: specs,
+        );
+
+        final fallbackCategoryId = transaction.type == TransactionType.income
+            ? DefaultCategoryIds.income
+            : DefaultCategoryIds.transferOther;
+        final resolvedCategoryId = match?.categoryId ?? fallbackCategoryId;
+
+        // 6. Insert transaction and mark raw_log parsed atomically.
+        final txId = _uuid.v4();
+        await _db.transaction(() async {
+          await _db.insertTransaction(
+            TransactionsCompanion.insert(
+              id: txId,
+              amount: transaction.amount,
+              type: transaction.type.dbValue,
+              merchant: transaction.merchant,
+              categoryId: Value(resolvedCategoryId),
+              sourceApp: transaction.sourceApp,
+              captureMethod: input.captureMethod.dbValue,
+              timestamp: txMs,
+              rawHash: Value(rawHash),
+              isAutoCategorized: Value(match != null),
+              createdAt: nowMs,
+              updatedAt: nowMs,
+            ),
+          );
+          await _db.updateRawLog(
+            rawLogId,
+            RawLogsCompanion(
+              status: Value(RawLogStatus.parsed.dbValue),
+              transactionId: Value(txId),
+              errorReason: const Value(null),
+            ),
+          );
+        });
+
+        return IngestionResult(
+          rawLogId: rawLogId,
+          status: RawLogStatus.parsed,
+          transactionId: txId,
+        );
+    }
+  }
+}
+
+final ingestionPipelineProvider = Provider<IngestionPipeline>((ref) {
+  return IngestionPipeline(database: ref.watch(databaseProvider));
+});
