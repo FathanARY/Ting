@@ -1,0 +1,79 @@
+name: Build iOS SideStore IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      ios_shortcut_url:
+        description: 'Optional iCloud Shortcut URL for 1-tap Back Tap setup (leave blank for default)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA (SideStore)
+    runs-on: macos-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Print toolchain versions
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Run static analysis & unit tests
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build unsigned iOS Release app
+        env:
+          IOS_SHORTCUT_URL: ${{ inputs.ios_shortcut_url }}
+        run: |
+          DART_DEFINES=""
+          if [ -n "$IOS_SHORTCUT_URL" ]; then
+            DART_DEFINES="--dart-define=IOS_SHORTCUT_URL=$IOS_SHORTCUT_URL"
+          fi
+          flutter build ios --release --no-codesign $DART_DEFINES
+
+      - name: Package Ting-iOS-SideStore.ipa
+        run: |
+          rm -rf build/ipa build/Ting-iOS-SideStore.ipa
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          rm -rf build/ipa/Payload/Runner.app/_CodeSignature
+          (cd build/ipa && zip -r -y ../Ting-iOS-SideStore.ipa Payload)
+          ls -lh build/Ting-iOS-SideStore.ipa
+
+      - name: Upload SideStore IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ting-iOS-SideStore
+          path: build/Ting-iOS-SideStore.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Write SideStore install summary
+        run: |
+          {
+            echo "### Ting-iOS-SideStore.ipa Ready"
+            echo ""
+            echo "1. Download the **Ting-iOS-SideStore** artifact from this run and unzip \`Ting-iOS-SideStore.ipa\` in the iPhone **Files** app."
+            echo "2. Open **SideStore** on your iPhone → tap **+** → select \`Ting-iOS-SideStore.ipa\`."
+            echo "3. SideStore will re-sign the app and rewrite \`ALTAppGroups\` automatically (uses **1 App ID**)."
+          } >> "$GITHUB_STEP_SUMMARY"
