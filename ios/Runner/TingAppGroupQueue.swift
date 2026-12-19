@@ -30,9 +30,10 @@ struct PendingIOSInput: Codable, Sendable, Equatable {
 }
 
 /// Coordinates crash-safe, cross-process FIFO reads and writes on `pending_ios_inputs.json`
-/// inside App Group `group.com.ting.app`. Performs zero transaction parsing or categorization.
+/// inside the resolved App Group container (`ALTAppGroups` for SideStore/AltStore resigning,
+/// `TingAppGroupIdentifier`, or default `group.com.ting.app`). Performs zero transaction parsing.
 final class TingAppGroupQueue: Sendable {
-    static let appGroupId = "group.com.ting.app"
+    static let defaultAppGroupId = "group.com.ting.app"
     static let shared = TingAppGroupQueue()
 
     private let logger = Logger(subsystem: "com.ting.app", category: "AppGroupQueue")
@@ -41,14 +42,52 @@ final class TingAppGroupQueue: Sendable {
 
     private init() {}
 
+    /// Dynamically resolves the active App Group ID so SideStore / AltStore Free Apple ID
+    /// re-signing (which rewrites `ALTAppGroups` and bundle IDs) works out of the box.
+    static func resolvedAppGroupIds() -> [String] {
+        var candidates: [String] = []
+        if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] {
+            for id in altGroups {
+                let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, !candidates.contains(trimmed) {
+                    candidates.append(trimmed)
+                }
+            }
+        }
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "TingAppGroupIdentifier") as? String {
+            let trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !candidates.contains(trimmed) {
+                candidates.append(trimmed)
+            }
+        }
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+            let hostBundleId = bundleId.hasSuffix(".ShareExtension")
+                ? String(bundleId.dropLast(".ShareExtension".count))
+                : bundleId
+            let derived = "group.\(hostBundleId)"
+            if !candidates.contains(derived) {
+                candidates.append(derived)
+            }
+        }
+        if !candidates.contains(defaultAppGroupId) {
+            candidates.append(defaultAppGroupId)
+        }
+        return candidates
+    }
+
     var isAppGroupAvailable: Bool {
         containerURL() != nil
     }
 
     func containerURL() -> URL? {
-        FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: Self.appGroupId
-        )
+        for groupId in Self.resolvedAppGroupIds() {
+            if let url = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: groupId
+            ) {
+                return url
+            }
+        }
+        return nil
     }
 
     private func storageRootURL() -> URL {

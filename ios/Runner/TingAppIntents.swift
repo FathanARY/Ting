@@ -7,11 +7,11 @@ import UniformTypeIdentifiers
 /// and hands off to Flutter's single `IngestionPipeline`. Zero parsing logic lives here.
 @available(iOS 16.0, *)
 struct CaptureReceiptIntent: AppIntent {
-    static var title: LocalizedStringResource = "Scan Receipt Screenshot"
-    static var description = IntentDescription(
+    static let title: LocalizedStringResource = "Scan Receipt Screenshot"
+    static let description = IntentDescription(
         "Sends a screenshot or receipt image to Ting for on-device OCR logging."
     )
-    static var openAppWhenRun: Bool = true
+    static let openAppWhenRun: Bool = true
 
     @Parameter(
         title: "Receipt Image",
@@ -42,11 +42,11 @@ struct CaptureReceiptIntent: AppIntent {
 
 @available(iOS 16.0, *)
 struct IngestRawTextIntent: AppIntent {
-    static var title: LocalizedStringResource = "Log Transaction Text"
-    static var description = IntentDescription(
+    static let title: LocalizedStringResource = "Log Transaction Text"
+    static let description = IntentDescription(
         "Sends raw bank or e-wallet notification/SMS text to Ting for automatic parsing."
     )
-    static var openAppWhenRun: Bool = false
+    static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Source App", default: "Unknown")
     var sourceApp: String
@@ -74,11 +74,11 @@ struct IngestRawTextIntent: AppIntent {
 
 @available(iOS 16.0, *)
 struct QuickLogExpenseIntent: AppIntent {
-    static var title: LocalizedStringResource = "Quick Log Expense"
-    static var description = IntentDescription(
+    static let title: LocalizedStringResource = "Quick Log Expense"
+    static let description = IntentDescription(
         "Quickly logs an expense amount (IDR) and merchant into Ting."
     )
-    static var openAppWhenRun: Bool = false
+    static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Amount (IDR)")
     var amountIdr: Int
@@ -113,30 +113,52 @@ struct QuickLogExpenseIntent: AppIntent {
 @available(iOS 16.0, *)
 struct TingAppShortcutsProvider: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: CaptureReceiptIntent(),
-            phrases: [
-                "Scan receipt in \(.applicationName)",
-                "Log screenshot with \(.applicationName)",
-            ],
-            shortTitle: "Ting — Log Screenshot",
-            systemImageName: "doc.text.viewfinder"
-        )
-        AppShortcut(
-            intent: IngestRawTextIntent(),
-            phrases: [
-                "Log transaction text in \(.applicationName)",
-            ],
-            shortTitle: "Log Text",
-            systemImageName: "text.bubble"
-        )
-        AppShortcut(
-            intent: QuickLogExpenseIntent(),
-            phrases: [
-                "Quick log expense in \(.applicationName)",
-            ],
-            shortTitle: "Quick Entry",
-            systemImageName: "plus.circle"
-        )
+        if #available(iOS 17.0, *) {
+            AppShortcut(
+                intent: CaptureReceiptIntent(),
+                phrases: [
+                    "Scan receipt in \(.applicationName)",
+                    "Log screenshot with \(.applicationName)",
+                ],
+                shortTitle: "Ting — Log Screenshot",
+                systemImageName: "doc.text.viewfinder"
+            )
+            AppShortcut(
+                intent: IngestRawTextIntent(),
+                phrases: [
+                    "Log transaction text in \(.applicationName)",
+                ],
+                shortTitle: "Log Text",
+                systemImageName: "text.bubble"
+            )
+            AppShortcut(
+                intent: QuickLogExpenseIntent(),
+                phrases: [
+                    "Quick log expense in \(.applicationName)",
+                ],
+                shortTitle: "Quick Entry",
+                systemImageName: "plus.circle"
+            )
+        } else {
+            AppShortcut(
+                intent: CaptureReceiptIntent(),
+                phrases: [
+                    "Scan receipt in \(.applicationName)",
+                    "Log screenshot with \(.applicationName)",
+                ]
+            )
+            AppShortcut(
+                intent: IngestRawTextIntent(),
+                phrases: [
+                    "Log transaction text in \(.applicationName)",
+                ]
+            )
+            AppShortcut(
+                intent: QuickLogExpenseIntent(),
+                phrases: [
+                    "Quick log expense in \(.applicationName)",
+                ]
+            )
+        }
     }
 }

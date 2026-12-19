@@ -98,10 +98,8 @@ final class ShareViewController: UIViewController {
     }
 
     private func enqueue(rawText: String?, imagePath: String?) {
-        guard let groupURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.ting.app"
-        ) else {
-            logger.error("App Group container group.com.ting.app is unavailable")
+        guard let groupURL = Self.resolvedGroupContainerURL() else {
+            logger.error("App Group container is unavailable")
             return
         }
 
@@ -139,10 +137,40 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    nonisolated private static func resolvedGroupContainerURL() -> URL? {
+        var candidates: [String] = []
+        if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] {
+            for id in altGroups {
+                let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, !candidates.contains(trimmed) {
+                    candidates.append(trimmed)
+                }
+            }
+        }
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+            let hostBundleId = bundleId.hasSuffix(".ShareExtension")
+                ? String(bundleId.dropLast(".ShareExtension".count))
+                : bundleId
+            let derived = "group.\(hostBundleId)"
+            if !candidates.contains(derived) {
+                candidates.append(derived)
+            }
+        }
+        if !candidates.contains("group.com.ting.app") {
+            candidates.append("group.com.ting.app")
+        }
+        for groupId in candidates {
+            if let url = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: groupId
+            ) {
+                return url
+            }
+        }
+        return nil
+    }
+
     nonisolated private static func sharedMediaDir() -> URL? {
-        guard let groupURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.ting.app"
-        ) else {
+        guard let groupURL = resolvedGroupContainerURL() else {
             return nil
         }
         let dir = groupURL.appendingPathComponent("SharedMedia", isDirectory: true)

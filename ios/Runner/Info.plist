@@ -24,6 +24,10 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>ALTAppGroups</key>
+	<array>
+		<string>group.com.ting.app</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
