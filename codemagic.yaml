@@ -8,8 +8,8 @@ workflows:
       xcode: latest
       cocoapods: default
       vars:
-        # Optional: paste your iCloud Shortcut link here to enable 1-tap Back Tap setup
-        IOS_SHORTCUT_URL: ""
+        # Replace with your iCloud Shortcut URL anytime to enable 1-tap Back Tap setup
+        IOS_SHORTCUT_URL: "shortcuts://create-shortcut"
     scripts:
       - name: Print toolchain versions
         script: |
