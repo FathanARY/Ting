@@ -9,6 +9,7 @@ import '../models/domain_enums.dart';
 import '../models/raw_input.dart';
 import '../parser/auto_categorizer.dart';
 import '../parser/deduplicator.dart';
+import '../parser/subscription_matcher.dart';
 import '../parser/transaction_parser.dart';
 
 /// Outcome returned after executing `IngestionPipeline.ingest`.
@@ -17,6 +18,7 @@ class IngestionResult {
     required this.rawLogId,
     required this.status,
     this.transactionId,
+    this.linkedSubscriptionId,
     this.errorReason,
     this.wasTier2Merged = false,
   });
@@ -24,6 +26,7 @@ class IngestionResult {
   final String rawLogId;
   final RawLogStatus status;
   final String? transactionId;
+  final String? linkedSubscriptionId;
   final String? errorReason;
   final bool wasTier2Merged;
 }
@@ -37,6 +40,7 @@ class IngestionPipeline {
     this.parser = const TransactionParser(),
     this.deduplicator = const Deduplicator(),
     this.categorizer = const AutoCategorizer(),
+    this.subscriptionMatcher = const SubscriptionMatcher(),
     Uuid? uuid,
   })  : _db = database,
         _uuid = uuid ?? const Uuid();
@@ -45,6 +49,7 @@ class IngestionPipeline {
   final TransactionParser parser;
   final Deduplicator deduplicator;
   final AutoCategorizer categorizer;
+  final SubscriptionMatcher subscriptionMatcher;
   final Uuid _uuid;
 
   /// Processes a single [RawInput] end-to-end with mandatory `raw_logs` auditability.
@@ -260,9 +265,45 @@ class IngestionPipeline {
         final fallbackCategoryId = transaction.type == TransactionType.income
             ? DefaultCategoryIds.income
             : DefaultCategoryIds.transferOther;
-        final resolvedCategoryId = match?.categoryId ?? fallbackCategoryId;
+        var resolvedCategoryId = match?.categoryId ?? fallbackCategoryId;
 
-        // 6. Insert transaction and mark raw_log parsed atomically.
+        // 5b. Auto-match active subscriptions (±10% amount, ±5d due window)
+        // and auto-advance `next_billing_date` by one billing cycle (PRD 5.4).
+        SubscriptionSpec? matchedSub;
+        if (transaction.type == TransactionType.expense) {
+          final activeSubRows = await _db.getActiveSubscriptions();
+          final subSpecs = activeSubRows
+              .map(
+                (s) => SubscriptionSpec(
+                  id: s.id,
+                  name: s.name,
+                  amount: s.amount,
+                  billingCycle: BillingCycle.fromDb(s.billingCycle),
+                  nextBillingDateMs: s.nextBillingDate,
+                  reminderDaysBefore: s.reminderDaysBefore,
+                  matchKeyword: s.matchKeyword,
+                  categoryId: s.categoryId,
+                  isActive: s.isActive,
+                  lastRemindedAtMs: s.lastRemindedAt,
+                ),
+              )
+              .toList();
+          matchedSub = subscriptionMatcher.findMatch(
+            amount: transaction.amount,
+            type: transaction.type,
+            merchant: transaction.merchant,
+            rawText: input.rawText,
+            timestamp: transaction.timestamp,
+            activeSubscriptions: subSpecs,
+          );
+          if (matchedSub != null &&
+              match == null &&
+              matchedSub.categoryId != null) {
+            resolvedCategoryId = matchedSub.categoryId!;
+          }
+        }
+
+        // 6. Insert transaction, advance matched subscription, and mark raw_log parsed atomically.
         final txId = _uuid.v4();
         await _db.transaction(() async {
           await _db.insertTransaction(
@@ -272,15 +313,33 @@ class IngestionPipeline {
               type: transaction.type.dbValue,
               merchant: transaction.merchant,
               categoryId: Value(resolvedCategoryId),
+              subscriptionId: Value(matchedSub?.id),
               sourceApp: transaction.sourceApp,
               captureMethod: input.captureMethod.dbValue,
               timestamp: txMs,
               rawHash: Value(rawHash),
-              isAutoCategorized: Value(match != null),
+              isAutoCategorized: Value(match != null || matchedSub != null),
               createdAt: nowMs,
               updatedAt: nowMs,
             ),
           );
+          if (matchedSub != null) {
+            final currentDue = DateTime.fromMillisecondsSinceEpoch(
+              matchedSub.nextBillingDateMs,
+              isUtc: true,
+            ).toLocal();
+            final advanced = SubscriptionMatcher.advanceBillingDate(
+              currentDue,
+              matchedSub.billingCycle,
+            );
+            await _db.updateSubscriptionFields(
+              matchedSub.id,
+              SubscriptionsCompanion(
+                nextBillingDate: Value(advanced.toUtc().millisecondsSinceEpoch),
+                updatedAt: Value(nowMs),
+              ),
+            );
+          }
           await _db.updateRawLog(
             rawLogId,
             RawLogsCompanion(
@@ -295,6 +354,7 @@ class IngestionPipeline {
           rawLogId: rawLogId,
           status: RawLogStatus.parsed,
           transactionId: txId,
+          linkedSubscriptionId: matchedSub?.id,
         );
     }
   }

@@ -32,6 +32,17 @@ final failedRawLogCountProvider = StreamProvider<int>((ref) {
   return ref.watch(databaseProvider).watchFailedRawLogCount();
 });
 
+final subscriptionsStreamProvider = StreamProvider<List<Subscription>>((ref) {
+  return ref.watch(databaseProvider).watchAllSubscriptions();
+});
+
+final reminderTimeConfigProvider = StreamProvider<String>((ref) {
+  return ref
+      .watch(databaseProvider)
+      .watchConfig(AppConfigKeys.reminderTime)
+      .map((val) => (val == null || val.trim().isEmpty) ? '09:00' : val.trim());
+});
+
 final monthlyBudgetIdrProvider = StreamProvider<int>((ref) {
   return ref
       .watch(databaseProvider)

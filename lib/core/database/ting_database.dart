@@ -259,6 +259,51 @@ class TingDatabase extends _$TingDatabase {
   }
 
   // ---------------------------------------------------------------------------
+  // Subscriptions queries
+  // ---------------------------------------------------------------------------
+
+  Stream<List<Subscription>> watchAllSubscriptions() {
+    return (select(subscriptions)
+          ..orderBy([
+            (s) => OrderingTerm.desc(s.isActive),
+            (s) => OrderingTerm.asc(s.nextBillingDate),
+          ]))
+        .watch();
+  }
+
+  Future<List<Subscription>> getActiveSubscriptions() {
+    return (select(subscriptions)
+          ..where((s) => s.isActive.equals(true))
+          ..orderBy([(s) => OrderingTerm.asc(s.nextBillingDate)]))
+        .get();
+  }
+
+  Future<Subscription?> getSubscriptionById(String id) {
+    return (select(subscriptions)..where((s) => s.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  Future<void> upsertSubscription(SubscriptionsCompanion entry) {
+    return into(subscriptions).insertOnConflictUpdate(entry);
+  }
+
+  Future<int> updateSubscriptionFields(
+    String id,
+    SubscriptionsCompanion companion,
+  ) {
+    return (update(subscriptions)..where((s) => s.id.equals(id)))
+        .write(companion);
+  }
+
+  Future<int> deleteSubscriptionById(String id) async {
+    return transaction(() async {
+      await (update(transactions)..where((t) => t.subscriptionId.equals(id)))
+          .write(const TransactionsCompanion(subscriptionId: Value(null)));
+      return (delete(subscriptions)..where((s) => s.id.equals(id))).go();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // App Configs queries
   // ---------------------------------------------------------------------------
 
