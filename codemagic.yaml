@@ -1,0 +1,41 @@
+workflows:
+  ios-sidestore-ipa:
+    name: Ting iOS SideStore IPA
+    max_build_duration: 45
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      vars:
+        # Optional: paste your iCloud Shortcut link here to enable 1-tap Back Tap setup
+        IOS_SHORTCUT_URL: ""
+    scripts:
+      - name: Print toolchain versions
+        script: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+      - name: Install dependencies & verify Dart core
+        script: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Build unsigned iOS Release app
+        script: |
+          flutter precache --ios
+          if [ -n "$IOS_SHORTCUT_URL" ]; then
+            flutter build ios --release --no-codesign --dart-define=IOS_SHORTCUT_URL="$IOS_SHORTCUT_URL"
+          else
+            flutter build ios --release --no-codesign
+          fi
+      - name: Package Ting-iOS-SideStore.ipa
+        script: |
+          rm -rf build/ipa build/Ting-iOS-SideStore.ipa
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          rm -rf build/ipa/Payload/Runner.app/_CodeSignature
+          (cd build/ipa && zip -r -y ../Ting-iOS-SideStore.ipa Payload)
+          ls -lh build/Ting-iOS-SideStore.ipa
+    artifacts:
+      - build/Ting-iOS-SideStore.ipa
