@@ -13,7 +13,7 @@ This file governs all AI coding agents working in this repository. Keep every ch
   - Cloud LLM/AI API calls for transaction parsing (v1.0 is strictly deterministic regex/rules).
   - Public Play Store / App Store publishing, monetization, or store-compliance boilerplate.
   - Reading non-whitelisted notifications (WhatsApp/chat/OTP/social media).
-  - Post-MVP backlog items (Option D e-Statement PDF/CSV importer, Home Screen widgets, custom regex builder UI) unless explicitly requested by the user.
+  - Remaining Post-MVP backlog items (Home Screen widgets) unless explicitly requested by the user.
 - **Respect Phased Roadmap:** Follow Phase 1 → Phase 4 order from `docs/PRD.md` Section 9 unless explicitly instructed otherwise. Keep changes lean and avoid speculative abstractions.
 
 ---
@@ -31,7 +31,7 @@ Do not swap or add competing libraries without explicit user approval and a PRD 
 - **Share Sheet:** `receive_sharing_intent`
 - **Background & Reminders:** `workmanager`, `flutter_local_notifications`
 - **Email:** Gmail REST API (`gmail.readonly`) + IMAP (`enough_mail`)
-- **Native Bridges:** Thin Kotlin (`android/`) and thin Swift (`ios/`) only
+- **Native Bridges:** Thin Kotlin (`android/`, incl. Apache-2.0 `pdfbox-android` for PDF statement text extraction) and thin Swift (`ios/`, incl. built-in `PDFKit`) only
 
 ---
 

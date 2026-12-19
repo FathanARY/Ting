@@ -36,7 +36,7 @@ Every platform-specific capture channel has a single responsibility: convert its
 - Bank credential scraping / open-banking aggregators.
 - Cloud LLM API calls for transaction parsing (v1.0 is strictly deterministic rule/regex-based).
 - Reading non-financial notifications (messaging apps, OTPs, social media).
-- Bulk e-Statement PDF/CSV import (Option D — deferred to Post-MVP).
+- Home Screen quick-summary widgets (deferred to Post-MVP).
 
 ---
 
@@ -90,8 +90,8 @@ Every platform-specific capture channel has a single responsibility: convert its
 | **Background Tasks** | `workmanager` | Android `WorkManager` (≥15m) & iOS `BGAppRefreshTask` |
 | **Local Notifications** | `flutter_local_notifications` | Daily subscription due reminders |
 | **Email Client** | Gmail REST API (`gmail.readonly`) + IMAP (`enough_mail`) | Pure Dart in `lib/features/ingestion/` |
-| **Native Android** | Kotlin (`NotificationListenerService` + SQLite queue + `MethodChannel`) | Thin capture & queue bridge only |
-| **Native iOS** | Swift (`ShareExtension` + `AppIntents` + App Groups) | Thin OS boundary extensions only |
+| **Native Android** | Kotlin (`NotificationListenerService` + SQLite queue + `MethodChannel` + `pdfbox-android` Apache-2.0 for PDF statement text extraction) | Thin capture, queue, file picker & PDF bridge only |
+| **Native iOS** | Swift (`ShareExtension` + `AppIntents` + App Groups + `PDFKit`) | Thin OS boundary extensions & PDF bridge only |
 
 ### Canonical Directory Structure
 
@@ -140,7 +140,7 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
 | `sourceApp` | `String` | Normalized origin (e.g., `BCA`, `Mandiri`, `GoPay`, `OVO`, `DANA`, `ShopeePay`, `Jago`, `Blu`, `Netflix`, `Unknown`) |
 | `rawText` | `String` | Full unmodified text from notification, email body/subject, OCR output, or shortcut |
 | `timestamp` | `DateTime` | Event timestamp in local timezone (`Asia/Jakarta` / device local) |
-| `captureMethod` | `enum` | `androidNotif`, `email`, `ocrShare`, `iosShortcut`, `manual` |
+| `captureMethod` | `enum` | `androidNotif`, `email`, `ocrShare`, `iosShortcut`, `statementImport`, `manual` |
 | `externalRef` | `String?` | Optional deduplication hint (e.g., Gmail message ID, notification key) |
 
 ### Platform Channel Matrix
@@ -151,6 +151,7 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
 | **Option A: Email Auto-Sync** | Secondary | Primary | ~95–100% | 0-click, periodic / on-open | Bank transfers, e-commerce, cards, subscriptions |
 | **Option B: Shortcuts / `AppIntents`** | N/A | Primary (QRIS/fast) | Pipeline + bridge | 1-action (Back Tap / Button) | QRIS / cashless screens without email |
 | **Option C: Share Sheet + OCR** | Secondary | Secondary | ~85% | 2-tap Share | Receipt screenshots, PDFs, WhatsApp proofs |
+| **Option D: Bulk Statement Import** | Secondary | Secondary | ~95% | File pick + Preview | Bank e-Statements (PDF, CSV, XLSX) incl. password PDFs |
 | **Manual Quick Entry** | Fallback | Fallback | 100% | Manual input | Cash & uncaptured transactions |
 
 ### 4.1 Android Notification Listener (Kotlin)
@@ -181,7 +182,16 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
   - iOS: Thin Swift `ShareExtension` writing shared image/PDF/text into the **App Groups** container and opening `ting://share-ingest`.
 - **Shared processing (`share_ocr_ingestor.dart`):** Runs `google_mlkit_text_recognition` on-device on images (and rasterized first page of PDF receipts), emits `RawInput(captureMethod: ocrShare)` into `IngestionPipeline`, and opens a quick confirmation/edit sheet if parsing confidence is partial.
 
-### 4.5 Manual Quick Entry
+### 4.5 Option D — Bulk e-Statement Importer (PDF, CSV, XLSX — Android & iOS)
+- **Entry point:** `Settings → Backup & Export → Import Statement`.
+- **Supported formats:**
+  - **CSV (`.csv`):** Pure-Dart RFC-4180 parser with `,` / `;` / `\t` auto-delimiter detection and Indonesian bank column presets.
+  - **Excel (`.xlsx`):** Pure-Dart OOXML reader supporting Indonesian bank exports and Ting's own exported `.xlsx` spreadsheets.
+  - **PDF (`.pdf`):** Native text extraction (`pdfbox-android` Apache-2.0 on Android; built-in `PDFKit` on iOS) with password prompt support for encrypted bank e-Statements (e.g., BCA, Mandiri) and automatic fallback to on-device ML Kit OCR for scanned PDFs.
+- **Interactive Preview & Column Override:** Displays parsed candidate rows before saving, allows source bank selection & CSV/XLSX column mapping override.
+- **Same-Day Smart Deduplication:** Automatically flags rows matching an existing transaction's `(amount, type, local calendar day)` or exact `raw_hash` as `Already recorded` (unchecked by default, user can force-check individual rows before committing through `IngestionPipeline` with `captureMethod = statementImport`).
+
+### 4.6 Manual Quick Entry
 - Single-screen/bottom-sheet input: Amount (IDR numeric keypad), Type (`Expense` / `Income`), Merchant/Note, Category (auto-suggested live from merchant text), Source App/Wallet, Date/Time (defaults to now).
 
 ---
@@ -194,7 +204,7 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
 - **Direction detection (`expense` vs `income`):**
   - Expense signals: `pembayaran`, `bayar`, `debit`, `keluar`, `transfer ke`, `pembelian`, `QRIS`, `berhasil dibayar`, `transaksi sebesar`, `tagihan`.
   - Income signals: `masuk`, `kredit`, `diterima`, `transfer dari`, `top up berhasil`, `cashback`, `refund`, `gaji`.
-- **Template registry:** Source-specific regex parsers (BCA, Mandiri, BRI, BNI, Jago, Blu, GoPay, OVO, DANA, ShopeePay, Subscription emails) evaluated first, followed by a generic IDR fallback parser.
+- **Template registry & Custom Parsers:** User-defined custom parser templates (managed via `Settings → Data → Custom Parsers` or created directly from `Raw Logs → Failed` using Guided mode or Advanced named-group Regex `(?<amount>...)` / `(?<merchant>...)`) are evaluated alongside built-in Indonesian source-specific parsers (BCA, Mandiri, BRI, BNI, Jago, Blu, GoPay, OVO, DANA, ShopeePay, Subscription emails) before the generic IDR fallback parser. OTP/promo rejections remain strictly enforced.
 - **Failure policy:** If amount cannot be extracted reliably, do **not** create a corrupted transaction; mark `raw_logs.status = 'failed'` with `error_reason` so the user can inspect or convert it manually.
 
 ### 5.2 Deduplication Engine (`deduplicator.dart`)
@@ -269,7 +279,8 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 - **Email Auto-Sync (Android & iOS):** Connect/Disconnect Gmail (OAuth) or IMAP, Sender Allowlist editor, Sync interval/status, "Sync Now" button.
 - **iOS Quick Capture Setup (iOS only):** Status of `AppIntents` registration, 1-click "Install Back Tap OCR Shortcut" button, step-by-step Back Tap / Automation checklist.
 - **Budget & Preferences:** Monthly budget target (IDR), reminder notification time.
-- **Local Backup & Export:** Save/Restore full lossless local database backup (Replace or Merge, excluding secure credentials); export transactions to Excel (`.xlsx`, all transactions or selected month).
+- **Local Backup & Export + Statement Import:** Save/Restore full lossless local database backup (Replace or Merge, excluding secure credentials); export transactions to Excel (`.xlsx`, all transactions or selected month); bulk import bank e-Statements (PDF, CSV, XLSX) with preview & same-day deduplication.
+- **Custom Parsers (`Settings → Data`):** Guided + Advanced Regex builder with live sample tester for unsupported banks/e-wallets (also accessible directly via `"Create Parser"` on `Raw Logs → Failed` cards).
 
 ---
 
@@ -288,7 +299,7 @@ All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are sto
 | `category_id` | `TEXT` | `FK -> categories.id` | Nullable / defaults to `uncategorized` |
 | `subscription_id` | `TEXT` | `NULLABLE, FK -> subscriptions.id` | Linked recurring payment |
 | `source_app` | `TEXT` | `NOT NULL` | e.g., `BCA`, `GoPay`, `Cash`, `Unknown` |
-| `capture_method` | `TEXT` | `NOT NULL` | `android_notif` \| `email` \| `ocr_share` \| `ios_shortcut` \| `manual` |
+| `capture_method` | `TEXT` | `NOT NULL` | `android_notif` \| `email` \| `ocr_share` \| `ios_shortcut` \| `statement_import` \| `manual` |
 | `timestamp` | `INTEGER` | `NOT NULL` | Transaction UTC epoch ms |
 | `raw_hash` | `TEXT` | `NULLABLE, INDEX` | SHA-256 for Tier-1 deduplication |
 | `is_auto_categorized` | `INTEGER` | `NOT NULL DEFAULT 0` | Boolean flag for UI badge |
@@ -398,6 +409,4 @@ All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are sto
 - **Exit Gate:** End-to-end iOS capture works across Email + Back Tap OCR Shortcut + Share Sheet with cross-channel deduplication verified.
 
 ### Post-MVP Backlog (Do Not Implement Until Approved)
-- Option D: Bank e-Statement PDF/CSV bulk importer.
 - Home Screen quick-summary widget (Glance / WidgetKit).
-- Custom user regex builder UI for unsupported banks.

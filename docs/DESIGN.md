@@ -236,7 +236,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
   - **Left (Tappable 1-Tap Category Target):** `40 × 40px` squircle (`radius: 12px`) filled with 14% category accent + `20px` **Material Symbols Rounded / Lucide** icon in 100% accent color. Tapping directly opens the **Quick Category Sheet** with an inline toggle chip: *"Always categorize `Fore Coffee` as `Food & Drink`"*.
   - **Center:**
     - Line 1: Merchant name (`14px`, `600`, `textPrimary`, single-line ellipsis).
-    - Line 2: Subtle metadata (`12px`, `textMuted`): `BCA · 14:20` followed by a quiet `12px` monochrome capture-method micro-icon (`bolt` = Android Notif, `mail` = Email, `scan_line` = OCR, `sparkles` = iOS Shortcut; omitted for Manual).
+    - Line 2: Subtle metadata (`12px`, `textMuted`): `BCA · 14:20` followed by a quiet `12px` monochrome capture-method micro-icon (`bolt` = Android Notif, `mail` = Email, `scan_line` = OCR, `sparkles` = iOS Shortcut, `file_spreadsheet` = Statement Import; omitted for Manual).
   - **Right:** Tabular IDR amount (`15px`, `600`, `-Rp 45.000` in `textPrimary`, `+Rp 500.000` in `semanticSafe`).
 
 ### 4. Subscriptions Screen (F3)
@@ -251,13 +251,14 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
 ### 6. Raw Logs Debugger (F5)
 - Horizontal pill filter bar (`Failed`, `All`, `Parsed`, `Duplicate`, `Ignored`), defaulting to `Failed` when opened from a failure banner.
 - Each log card shows source (`BCA`), capture micro-icon, timestamp, status pill, and a dark inset `JetBrains Mono` code block (`#0B0D0F` inside `#14171A` card) displaying the raw captured payload and `error_reason`.
-- Inline bottom action row on failed logs: `Re-parse` (primary subtle pill), `Convert` (opens pre-filled Manual Entry), `Ignore` (muted text action).
+- Inline bottom action row on failed logs: `Re-parse` (primary subtle pill), `Convert` (opens pre-filled Manual Entry), `Create Parser` (opens Custom Parsers builder pre-filled with sample text), `Ignore` (muted text action).
 
 ### 7. Settings & Ingestion Setup (F6)
 - Grouped iOS/Dime-style `#14171A` settings sections (`1px` hairline dividers):
   - **Capture Channels:** Android Notification Access status (green dot `Active` / amber `Setup required`) + App Whitelist; Email Auto-Sync status + `"Sync Now"` button; iOS Shortcuts 1-click template & Back Tap checklist.
   - **Budget & Reminders:** Monthly budget cap (IDR), daily reminder time.
-  - **Data & Diagnostics:** Categories & Rules, Raw Logs Debugger (with failed count badge), Backup & Export (Save/Restore full local backup + Export to Excel `.xlsx`), Theme selector (`Dark`, `Light`, `System`).
+  - **Data & Diagnostics:** Categories & Rules, Custom Parsers (Guided + Regex builder with live tester), Raw Logs Debugger (with failed count badge), Backup & Export (Save/Restore full local backup, Export to Excel `.xlsx`, and Bulk Import Bank Statement PDF/CSV/XLSX), Theme selector (`Dark`, `Light`, `System`).
+  - **App Icon & Adaptive Splash:** Minimalist monochrome mark — matte `#0B0D0F` background, geometric ivory `#F4F6F8` `T` monogram, emerald `#34D399` notification dot; adaptive matte Dark (`#0B0D0F`) / Light (`#F7F8FA`) launch splash.
 
 ---
 
