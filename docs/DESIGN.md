@@ -210,7 +210,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
 - **Center `+` Action:** Opens the **Quick Entry Bottom Sheet** (Amount numeric keypad + Expense/Income pill + Merchant + Category + Source) with a prominent top pill button **"Scan / Import Receipt (OCR)"** for 1-tap receipt capture.
 
 ### 2. Dashboard Hero Header (F1 — Dime + DaySpend Synthesis)
-- **Top Utility Bar:** Minimal left month selector (`< Dec 2026 >`) and subtle right status indicator (small `6px` mint dot when auto-capture is active; subtle coral pill badge `"2 failed logs"` only when unreviewed parse failures exist).
+- **Top Utility Bar:** Centered **3-month rolling switcher** showing the 3 most recent months side by side (e.g., `<   Oct   Nov   Dec 2026`). The selected month is highlighted brighter (`15px`, `700`, `textPrimary` `#F4F6F8`), while inactive months sit quietly in `textMuted` (`14px`, `500`, `#7D8590`). Show `<` on the left to browse earlier months, and show `>` on the right **only when newer months exist to the right** (hidden when viewing the current/latest month). Keep the header free of permanent `"Auto"` status badges in healthy states; surface a subtle coral exception indicator only when unreviewed failed logs exist or capture permission requires attention.
 - **Centered Total Spent Hero:**
   - Muted eyebrow label: `Total Spent`
   - Large centered tabular figure: `Rp` (`20px`, `textMuted`) + `4.285.000` (`36px`, `700`, `textPrimary`)
