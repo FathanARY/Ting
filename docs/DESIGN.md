@@ -210,7 +210,11 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
 - **Center `+` Action:** Opens the **Quick Entry Bottom Sheet** (Amount numeric keypad + Expense/Income pill + Merchant + Category + Source) with a prominent top pill button **"Scan / Import Receipt (OCR)"** for 1-tap receipt capture.
 
 ### 2. Dashboard Hero Header (F1 — Dime + DaySpend Synthesis)
-- **Top Utility Bar:** Centered **3-month rolling switcher** showing the 3 most recent months side by side (e.g., `<   Oct   Nov   Dec 2026`). The selected month is highlighted brighter (`15px`, `700`, `textPrimary` `#F4F6F8`), while inactive months sit quietly in `textMuted` (`14px`, `500`, `#7D8590`). Show `<` on the left to browse earlier months, and show `>` on the right **only when newer months exist to the right** (hidden when viewing the current/latest month). Keep the header free of permanent `"Auto"` status badges in healthy states; surface a subtle coral exception indicator only when unreviewed failed logs exist or capture permission requires attention.
+- **Top Utility Bar (Horizontal Swipeable 3-Month Slider):**
+  - Clean, arrow-free horizontal scrollable strip centered at the top showing **3 visible months at a time** (defaulting to the 3 most recent months, e.g., `Oct   Nov   Dec 2026`).
+  - **Visual hierarchy:** Selected month renders bright (`15px`, `700`, `textPrimary` `#F4F6F8`); adjacent inactive months render muted (`14px`, `500`, `textMuted` `#7D8590`). No `<`/`>` chevron buttons and no pill borders.
+  - **Interaction & Scroll Physics (Flutter implementation contract):** Horizontal snap-scroll / swipe gesture (`ListView` / `PageView` with `viewportFraction` showing 3 slots) + direct tap on any visible month to select it. Clamps cleanly at the current/latest month on the right (no scrolling into future months); applies a subtle soft horizontal edge fade on the left whenever older months exist to afford swiping without visual chrome.
+  - **Zero Healthy-State Clutter:** Keep the header free of permanent `"Auto"` status badges when capture is healthy; surface a subtle coral exception indicator only when unreviewed failed logs exist or capture permission requires attention.
 - **Centered Total Spent Hero:**
   - Muted eyebrow label: `Total Spent`
   - Large centered tabular figure: `Rp` (`20px`, `textMuted`) + `4.285.000` (`36px`, `700`, `textPrimary`)
