@@ -18,14 +18,21 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.rendering.PDFRenderer
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private var notifChannel: MethodChannel? = null
@@ -37,6 +44,9 @@ class MainActivity : FlutterActivity() {
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveBytes: ByteArray? = null
     private var pendingOpenBackupResult: MethodChannel.Result? = null
+    private var pendingOpenStatementResult: MethodChannel.Result? = null
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var pdfBoxReady = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -66,6 +76,7 @@ class MainActivity : FlutterActivity() {
         notifChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
+        ioExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -125,6 +136,23 @@ class MainActivity : FlutterActivity() {
 
             "pickBackupFile" -> {
                 launchOpenBackupDocument(result)
+            }
+
+            "pickStatementFile" -> {
+                launchOpenStatementDocument(result)
+            }
+
+            "extractPdfText" -> {
+                val pdfPath = call.argument<String>("path").orEmpty()
+                val password = call.argument<String>("password")
+                extractPdfTextAsync(pdfPath, password, result)
+            }
+
+            "rasterizePdfPage" -> {
+                val pdfPath = call.argument<String>("path").orEmpty()
+                val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                val password = call.argument<String>("password")
+                rasterizePdfPageAsync(pdfPath, pageIndex, password, result)
             }
 
             else -> result.notImplemented()
@@ -208,6 +236,216 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             pendingOpenBackupResult = null
             result.success(null)
+        }
+    }
+
+    private fun statementsCacheDir(): File {
+        return File(cacheDir, "statements").apply { mkdirs() }
+    }
+
+    private fun launchOpenStatementDocument(result: MethodChannel.Result) {
+        if (pendingOpenStatementResult != null) {
+            result.success(null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "application/pdf",
+                    "text/csv",
+                    "text/comma-separated-values",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/vnd.ms-excel",
+                    "text/plain",
+                ),
+            )
+        }
+        try {
+            pendingOpenStatementResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_OPEN_STATEMENT)
+        } catch (_: Exception) {
+            pendingOpenStatementResult = null
+            result.success(null)
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        var name = ""
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        name = cursor.getString(idx).orEmpty()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (name.isBlank()) {
+            name = uri.lastPathSegment?.substringAfterLast('/') ?: "statement"
+        }
+        return name
+    }
+
+    private fun copyStatementUriToCache(uri: Uri): Map<String, String>? {
+        return try {
+            val fileName = queryDisplayName(uri)
+            val mime = contentResolver.getType(uri).orEmpty().lowercase()
+            val rawExt = fileName.substringAfterLast('.', "").lowercase()
+            val ext = when {
+                rawExt in setOf("pdf", "csv", "xlsx") -> rawExt
+                mime.contains("pdf") -> "pdf"
+                mime.contains("spreadsheetml") || mime.contains("excel") -> "xlsx"
+                mime.contains("csv") -> "csv"
+                else -> rawExt.ifEmpty { "csv" }
+            }
+            val outFile = File(
+                statementsCacheDir(),
+                "stmt_${System.currentTimeMillis()}.$ext",
+            )
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            mapOf(
+                "path" to outFile.absolutePath,
+                "fileName" to fileName,
+                "extension" to ext,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun ensurePdfBoxInitialized() {
+        if (!pdfBoxReady) {
+            PDFBoxResourceLoader.init(applicationContext)
+            pdfBoxReady = true
+        }
+    }
+
+    private fun extractPdfTextAsync(
+        pdfPath: String,
+        password: String?,
+        result: MethodChannel.Result,
+    ) {
+        ioExecutor.execute {
+            val payload = extractPdfTextSync(pdfPath, password)
+            runOnUiThread { result.success(payload) }
+        }
+    }
+
+    private fun extractPdfTextSync(
+        pdfPath: String,
+        password: String?,
+    ): Map<String, Any> {
+        if (pdfPath.isBlank()) {
+            return mapOf("status" to "error", "pages" to emptyList<String>(), "pageCount" to 0)
+        }
+        val file = File(pdfPath)
+        if (!file.exists()) {
+            return mapOf("status" to "error", "pages" to emptyList<String>(), "pageCount" to 0)
+        }
+        ensurePdfBoxInitialized()
+        var doc: PDDocument? = null
+        return try {
+            doc = if (password.isNullOrEmpty()) {
+                PDDocument.load(file)
+            } else {
+                PDDocument.load(file, password)
+            }
+            val totalPages = doc.numberOfPages
+            val limit = totalPages.coerceAtMost(50)
+            val pages = ArrayList<String>(limit)
+            val stripper = PDFTextStripper().apply {
+                sortByPosition = true
+            }
+            var totalChars = 0
+            for (p in 1..limit) {
+                stripper.startPage = p
+                stripper.endPage = p
+                val text = stripper.getText(doc).orEmpty()
+                pages.add(text)
+                totalChars += text.trim().length
+            }
+            val status = if (totalChars < 30 && totalPages > 0) "empty_scanned" else "ok"
+            mapOf(
+                "status" to status,
+                "pages" to pages,
+                "pageCount" to totalPages,
+            )
+        } catch (_: InvalidPasswordException) {
+            val status = if (password.isNullOrEmpty()) "password_required" else "wrong_password"
+            mapOf("status" to status, "pages" to emptyList<String>(), "pageCount" to 0)
+        } catch (_: Exception) {
+            mapOf("status" to "error", "pages" to emptyList<String>(), "pageCount" to 0)
+        } finally {
+            try {
+                doc?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun rasterizePdfPageAsync(
+        pdfPath: String,
+        pageIndex: Int,
+        password: String?,
+        result: MethodChannel.Result,
+    ) {
+        ioExecutor.execute {
+            val outPath = rasterizePdfPageSync(pdfPath, pageIndex, password)
+            runOnUiThread { result.success(outPath) }
+        }
+    }
+
+    private fun rasterizePdfPageSync(
+        pdfPath: String,
+        pageIndex: Int,
+        password: String?,
+    ): String? {
+        if (pdfPath.isBlank() || pageIndex < 0) return null
+        val file = File(pdfPath)
+        if (!file.exists()) return null
+        ensurePdfBoxInitialized()
+        var doc: PDDocument? = null
+        return try {
+            doc = if (password.isNullOrEmpty()) {
+                PDDocument.load(file)
+            } else {
+                PDDocument.load(file, password)
+            }
+            if (pageIndex >= doc.numberOfPages) return null
+            val renderer = PDFRenderer(doc)
+            val bitmap = renderer.renderImageWithDPI(pageIndex, 160f)
+            val outFile = File(
+                receiptsCacheDir(),
+                "pdf_p${pageIndex}_${System.currentTimeMillis()}.png",
+            )
+            FileOutputStream(outFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 92, out)
+            }
+            bitmap.recycle()
+            outFile.absolutePath
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                doc?.close()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -384,6 +622,15 @@ class MainActivity : FlutterActivity() {
                         null
                     }
                     res.success(content)
+                }
+            }
+
+            REQ_OPEN_STATEMENT -> {
+                val res = pendingOpenStatementResult
+                pendingOpenStatementResult = null
+                if (res != null) {
+                    val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                    res.success(uri?.let(::copyStatementUriToCache))
                 }
             }
         }
@@ -594,5 +841,6 @@ class MainActivity : FlutterActivity() {
         private const val REQ_CAPTURE_RECEIPT = 4104
         private const val REQ_SAVE_EXPORT = 4105
         private const val REQ_OPEN_BACKUP = 4106
+        private const val REQ_OPEN_STATEMENT = 4107
     }
 }

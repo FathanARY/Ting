@@ -22,6 +22,7 @@ final class TingPlatformBridge: NSObject {
 
     private var pendingImageResult: FlutterResult?
     private var pendingBackupResult: FlutterResult?
+    private var pendingStatementResult: FlutterResult?
 
     private override init() {
         super.init()
@@ -169,6 +170,25 @@ final class TingPlatformBridge: NSObject {
         case "pickBackupFile":
             presentBackupDocumentPicker(result: result)
 
+        case "pickStatementFile":
+            presentStatementDocumentPicker(result: result)
+
+        case "extractPdfText":
+            let pdfPath = args?["path"] as? String ?? ""
+            let password = args?["password"] as? String
+            Task.detached(priority: .userInitiated) {
+                let payload = Self.extractPdfText(pdfPath: pdfPath, password: password)
+                await MainActor.run {
+                    result(payload)
+                }
+            }
+
+        case "rasterizePdfPage":
+            let pdfPath = args?["path"] as? String ?? ""
+            let pageIndex = args?["pageIndex"] as? Int ?? 0
+            let password = args?["password"] as? String
+            result(rasterizePdfPage(pdfPath: pdfPath, pageIndex: pageIndex, password: password))
+
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -195,6 +215,13 @@ final class TingPlatformBridge: NSObject {
     private func exportsCacheDir() -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("exports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func statementsCacheDir() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("statements", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -230,11 +257,19 @@ final class TingPlatformBridge: NSObject {
     }
 
     private func rasterizePdfFirstPage(pdfPath: String) -> String? {
-        guard !pdfPath.isEmpty else { return nil }
+        return rasterizePdfPage(pdfPath: pdfPath, pageIndex: 0, password: nil)
+    }
+
+    private func rasterizePdfPage(pdfPath: String, pageIndex: Int, password: String?) -> String? {
+        guard !pdfPath.isEmpty, pageIndex >= 0 else { return nil }
         let pdfURL = URL(fileURLWithPath: pdfPath)
-        guard let document = PDFDocument(url: pdfURL), let page = document.page(at: 0) else {
-            return nil
+        guard let document = PDFDocument(url: pdfURL) else { return nil }
+        if document.isLocked {
+            guard let password, !password.isEmpty, document.unlock(withPassword: password) else {
+                return nil
+            }
         }
+        guard let page = document.page(at: pageIndex) else { return nil }
         let bounds = page.bounds(for: .mediaBox)
         let scale: CGFloat = 2.0
         let targetSize = CGSize(
@@ -243,7 +278,7 @@ final class TingPlatformBridge: NSObject {
         )
         let image = page.thumbnail(of: targetSize, for: .mediaBox)
         guard let pngData = image.pngData() else { return nil }
-        let outURL = receiptsCacheDir().appendingPathComponent("pdf_p0_\(UUID().uuidString).png")
+        let outURL = receiptsCacheDir().appendingPathComponent("pdf_p\(pageIndex)_\(UUID().uuidString).png")
         do {
             try pngData.write(to: outURL, options: .atomic)
             return outURL.path
@@ -251,6 +286,40 @@ final class TingPlatformBridge: NSObject {
             logger.error("Failed to save rasterized PDF page")
             return nil
         }
+    }
+
+    nonisolated private static func extractPdfText(pdfPath: String, password: String?) -> [String: Any] {
+        guard !pdfPath.isEmpty else {
+            return ["status": "error", "pages": [String](), "pageCount": 0]
+        }
+        let pdfURL = URL(fileURLWithPath: pdfPath)
+        guard let document = PDFDocument(url: pdfURL) else {
+            return ["status": "error", "pages": [String](), "pageCount": 0]
+        }
+        if document.isLocked {
+            guard let password, !password.isEmpty else {
+                return ["status": "password_required", "pages": [String](), "pageCount": 0]
+            }
+            if !document.unlock(withPassword: password) {
+                return ["status": "wrong_password", "pages": [String](), "pageCount": 0]
+            }
+        }
+        let totalPages = document.pageCount
+        let limit = min(totalPages, 50)
+        var pages: [String] = []
+        pages.reserveCapacity(limit)
+        var totalChars = 0
+        for index in 0..<limit {
+            let text = document.page(at: index)?.string ?? ""
+            pages.append(text)
+            totalChars += text.trimmingCharacters(in: .whitespacesAndNewlines).count
+        }
+        let status = (totalChars < 30 && totalPages > 0) ? "empty_scanned" : "ok"
+        return [
+            "status": status,
+            "pages": pages,
+            "pageCount": totalPages,
+        ]
     }
 
     private func presentShareSheet(
@@ -286,12 +355,29 @@ final class TingPlatformBridge: NSObject {
     }
 
     private func presentBackupDocumentPicker(result: @escaping FlutterResult) {
-        guard pendingBackupResult == nil, let presenter = topViewController() else {
+        guard pendingBackupResult == nil, pendingStatementResult == nil, let presenter = topViewController() else {
             result(nil)
             return
         }
         pendingBackupResult = result
         let types: [UTType] = [.json, .plainText, .data]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        presenter.present(picker, animated: true)
+    }
+
+    private func presentStatementDocumentPicker(result: @escaping FlutterResult) {
+        guard pendingBackupResult == nil, pendingStatementResult == nil, let presenter = topViewController() else {
+            result(nil)
+            return
+        }
+        pendingStatementResult = result
+        var types: [UTType] = [.pdf, .commaSeparatedText, .plainText]
+        if let xlsxType = UTType(filenameExtension: "xlsx") {
+            types.append(xlsxType)
+        }
+        types.append(.spreadsheet)
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.allowsMultipleSelection = false
         picker.delegate = self
@@ -373,9 +459,14 @@ extension TingPlatformBridge: UIImagePickerControllerDelegate, UINavigationContr
 extension TingPlatformBridge: UIDocumentPickerDelegate {
     nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         Task { @MainActor in
-            let res = self.pendingBackupResult
-            self.pendingBackupResult = nil
-            res?(nil)
+            if let res = self.pendingBackupResult {
+                self.pendingBackupResult = nil
+                res(nil)
+            }
+            if let res = self.pendingStatementResult {
+                self.pendingStatementResult = nil
+                res(nil)
+            }
         }
     }
 
@@ -385,6 +476,32 @@ extension TingPlatformBridge: UIDocumentPickerDelegate {
     ) {
         let url = urls.first
         Task { @MainActor in
+            if let res = self.pendingStatementResult {
+                self.pendingStatementResult = nil
+                guard let url else {
+                    res(nil)
+                    return
+                }
+                let fileName = url.lastPathComponent
+                let ext = url.pathExtension.lowercased().isEmpty ? "csv" : url.pathExtension.lowercased()
+                let destURL = self.statementsCacheDir()
+                    .appendingPathComponent("stmt_\(UUID().uuidString).\(ext)")
+                do {
+                    if FileManager.default.fileExists(atPath: destURL.path) {
+                        try FileManager.default.removeItem(at: destURL)
+                    }
+                    try FileManager.default.copyItem(at: url, to: destURL)
+                    res([
+                        "path": destURL.path,
+                        "fileName": fileName,
+                        "extension": ext,
+                    ])
+                } catch {
+                    res(nil)
+                }
+                return
+            }
+
             let res = self.pendingBackupResult
             self.pendingBackupResult = nil
             guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else {
