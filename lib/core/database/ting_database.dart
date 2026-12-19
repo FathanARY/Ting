@@ -303,6 +303,35 @@ class TingDatabase extends _$TingDatabase {
     });
   }
 
+  Future<List<Transaction>> getAllTransactions() {
+    return (select(transactions)
+          ..orderBy([(t) => OrderingTerm.desc(t.timestamp)]))
+        .get();
+  }
+
+  Future<List<Subscription>> getAllSubscriptions() {
+    return (select(subscriptions)
+          ..orderBy([(s) => OrderingTerm.asc(s.nextBillingDate)]))
+        .get();
+  }
+
+  Future<List<RawLog>> getAllRawLogs() {
+    return (select(rawLogs)..orderBy([(r) => OrderingTerm.desc(r.createdAt)]))
+        .get();
+  }
+
+  Future<List<AppConfig>> getAllConfigs() {
+    return select(appConfigs).get();
+  }
+
+  Future<void> clearAllUserDataForRestore() async {
+    await delete(rawLogs).go();
+    await delete(transactions).go();
+    await delete(subscriptions).go();
+    await delete(categoryRules).go();
+    await delete(categories).go();
+  }
+
   // ---------------------------------------------------------------------------
   // App Configs queries
   // ---------------------------------------------------------------------------
