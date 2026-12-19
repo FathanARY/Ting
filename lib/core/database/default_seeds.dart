@@ -22,6 +22,8 @@ class AppConfigKeys {
   static const String monthlyBudgetIdr = 'monthly_budget_idr';
   static const String themeMode = 'theme_mode'; // 'dark' | 'light' | 'system'
   static const String reminderTime = 'reminder_time'; // e.g. '09:00'
+  static const String androidPkgWhitelist = 'android_pkg_whitelist';
+  static const String androidCustomApps = 'android_custom_apps';
 }
 
 /// Default Indonesian categories and keyword rules per docs/PRD.md Section 5.3.
