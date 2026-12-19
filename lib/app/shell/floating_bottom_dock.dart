@@ -52,56 +52,60 @@ class FloatingBottomDock extends StatelessWidget {
                   border: Border.all(color: c.borderSubtle, width: 1),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _DockTabItem(
-                      icon: LucideIcons.layoutGrid,
-                      semanticLabel: 'Dashboard',
-                      active: currentIndex == 0,
-                      onTap: () => onTabSelected(0),
-                    ),
-                    _DockTabItem(
-                      icon: LucideIcons.receiptText,
-                      semanticLabel: 'Transactions',
-                      active: currentIndex == 1,
-                      onTap: () => onTabSelected(1),
-                    ),
-                    // Center solid primary + quick capture circle (46x46)
-                    Semantics(
-                      button: true,
-                      label: 'New transaction',
-                      child: GestureDetector(
-                        onTap: onQuickAddPressed,
-                        child: Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: c.primary,
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            LucideIcons.plus,
-                            size: 22,
-                            color: c.onPrimary,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _DockTabItem(
+                        icon: LucideIcons.layoutGrid,
+                        semanticLabel: 'Dashboard',
+                        active: currentIndex == 0,
+                        onTap: () => onTabSelected(0),
+                      ),
+                      _DockTabItem(
+                        icon: LucideIcons.receiptText,
+                        semanticLabel: 'Transactions',
+                        active: currentIndex == 1,
+                        onTap: () => onTabSelected(1),
+                      ),
+                      // Center solid primary + quick capture circle (46x46)
+                      Semantics(
+                        button: true,
+                        label: 'New transaction',
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onQuickAddPressed,
+                          child: Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              color: c.primary,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              LucideIcons.plus,
+                              size: 22,
+                              color: c.onPrimary,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    _DockTabItem(
-                      icon: LucideIcons.calendarClock,
-                      semanticLabel: 'Subscriptions',
-                      active: currentIndex == 2,
-                      onTap: () => onTabSelected(2),
-                    ),
-                    _DockTabItem(
-                      icon: LucideIcons.settings,
-                      semanticLabel: 'Settings',
-                      active: currentIndex == 3,
-                      onTap: () => onTabSelected(3),
-                    ),
-                  ],
+                      _DockTabItem(
+                        icon: LucideIcons.calendarClock,
+                        semanticLabel: 'Subscriptions',
+                        active: currentIndex == 2,
+                        onTap: () => onTabSelected(2),
+                      ),
+                      _DockTabItem(
+                        icon: LucideIcons.settings,
+                        semanticLabel: 'Settings',
+                        active: currentIndex == 3,
+                        onTap: () => onTabSelected(3),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -134,12 +138,12 @@ class _DockTabItem extends StatelessWidget {
       label: semanticLabel,
       child: Tooltip(
         message: semanticLabel,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: SizedBox(
-            width: 48,
-            height: 48,
+            width: 52,
+            height: 52,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [

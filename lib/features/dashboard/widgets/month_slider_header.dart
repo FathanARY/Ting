@@ -6,11 +6,9 @@ import '../../../app/theme/ting_typography.dart';
 
 /// Arrow-free horizontal swipeable 3-month slider per docs/PRD.md (F1) & docs/DESIGN.md.
 ///
-/// - Displays 3 visible months at a time (defaults to the 3 most recent months).
-/// - Selected month is bright (`textPrimary`, bold); inactive months are muted (`textMuted`).
-/// - Supports horizontal swipe/slide & direct tap selection to browse older months.
-/// - Strictly clamps at the current month on the right (no future months).
-/// - Subtle left horizontal edge fade affords swiping when older months exist, with zero arrows.
+/// Uses `reverse: true` with exact `itemExtent` so index `0` (current month) is
+/// mathematically anchored at the right edge — zero future scrolling, zero initial-jump
+/// flicker, and resilient across parent vertical scrolls.
 class MonthSliderHeader extends StatefulWidget {
   const MonthSliderHeader({
     super.key,
@@ -29,26 +27,28 @@ class MonthSliderHeader extends StatefulWidget {
 
 class _MonthSliderHeaderState extends State<MonthSliderHeader> {
   late final ScrollController _scrollController;
-  late final List<DateTime> _months;
+  late final List<DateTime> _monthsNewestFirst;
   bool _hasLeftFade = true;
-  bool _didInitialScroll = false;
 
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
-    _months = List<DateTime>.generate(
+    // Index 0 = current month (rightmost); index N-1 = oldest month (leftmost).
+    _monthsNewestFirst = List<DateTime>.generate(
       widget.historyMonths,
-      (i) => DateTime(now.year, now.month - (widget.historyMonths - 1 - i), 1),
+      (i) => DateTime(now.year, now.month - i, 1),
     );
     _scrollController = ScrollController()..addListener(_updateFade);
   }
 
   void _updateFade() {
     if (!_scrollController.hasClients) return;
-    final showLeft = _scrollController.offset > 8;
-    if (showLeft != _hasLeftFade) {
-      setState(() => _hasLeftFade = showLeft);
+    // With reverse: true, maxScrollExtent is the oldest (leftmost) edge.
+    final hasOlderLeft =
+        _scrollController.offset < _scrollController.position.maxScrollExtent - 8;
+    if (hasOlderLeft != _hasLeftFade) {
+      setState(() => _hasLeftFade = hasOlderLeft);
     }
   }
 
@@ -63,25 +63,19 @@ class _MonthSliderHeaderState extends State<MonthSliderHeader> {
   bool _isSameMonth(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month;
 
-  void _scrollToSelected(double slotWidth, {bool animate = true}) {
+  void _scrollToIndex(int reversedIndex, double slotWidth) {
     if (!_scrollController.hasClients) return;
-    final idx = _months.indexWhere((m) => _isSameMonth(m, widget.selectedMonth));
-    if (idx < 0) return;
-
-    // Keep 3 slots visible; clamp right edge at current month (maxScrollExtent).
-    final targetOffset = ((idx - 1) * slotWidth).clamp(
+    // Keep 3 visible slots; center selected month when older than latest,
+    // or clamp cleanly at offset 0.0 when selecting the current month.
+    final targetOffset = ((reversedIndex - 1) * slotWidth).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
-    if (animate) {
-      _scrollController.animateTo(
-        targetOffset,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
-    } else {
-      _scrollController.jumpTo(targetOffset);
-    }
+    _scrollController.animateTo(
+      targetOffset,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
@@ -91,19 +85,8 @@ class _MonthSliderHeaderState extends State<MonthSliderHeader> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Center 3 visible months cleanly inside the header strip (~300px max width).
         final stripWidth = constraints.maxWidth.clamp(240.0, 324.0);
         final slotWidth = stripWidth / 3;
-
-        if (!_didInitialScroll) {
-          _didInitialScroll = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!_scrollController.hasClients) return;
-            // Default to the 3 most recent months (right-clamped at current month).
-            _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-            _updateFade();
-          });
-        }
 
         return Center(
           child: SizedBox(
@@ -125,44 +108,44 @@ class _MonthSliderHeaderState extends State<MonthSliderHeader> {
               },
               blendMode: BlendMode.dstIn,
               child: ListView.builder(
+                key: const PageStorageKey<String>('ting_dashboard_month_slider'),
                 controller: _scrollController,
                 scrollDirection: Axis.horizontal,
+                reverse: true,
+                itemExtent: slotWidth,
                 physics: const BouncingScrollPhysics(),
-                itemCount: _months.length,
+                itemCount: _monthsNewestFirst.length,
                 itemBuilder: (context, index) {
-                  final month = _months[index];
+                  final month = _monthsNewestFirst[index];
                   final isSelected = _isSameMonth(month, widget.selectedMonth);
                   final shortMonth = DateFormat('MMM').format(month);
                   final showYear = isSelected || month.year != currentYear;
                   final label =
                       showYear ? '$shortMonth ${month.year}' : shortMonth;
 
-                  return SizedBox(
-                    width: slotWidth,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () {
-                        widget.onMonthSelected(month);
-                        _scrollToSelected(slotWidth);
-                      },
-                      child: Center(
-                        child: AnimatedDefaultTextStyle(
-                          duration: const Duration(milliseconds: 160),
-                          style: TextStyle(
-                            fontFamily: TingTypography.uiFont,
-                            fontSize: isSelected ? 15 : 14,
-                            fontWeight:
-                                isSelected ? FontWeight.w700 : FontWeight.w500,
-                            letterSpacing: isSelected ? -0.2 : 0,
-                            color: isSelected ? c.textPrimary : c.textMuted,
-                            fontFeatures: TingTypography.tabularNums,
-                          ),
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.fade,
-                            softWrap: false,
-                          ),
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      widget.onMonthSelected(month);
+                      _scrollToIndex(index, slotWidth);
+                    },
+                    child: Center(
+                      child: AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 160),
+                        style: TextStyle(
+                          fontFamily: TingTypography.uiFont,
+                          fontSize: isSelected ? 15 : 14,
+                          fontWeight:
+                              isSelected ? FontWeight.w700 : FontWeight.w500,
+                          letterSpacing: isSelected ? -0.2 : 0,
+                          color: isSelected ? c.textPrimary : c.textMuted,
+                          fontFeatures: TingTypography.tabularNums,
+                        ),
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.fade,
+                          softWrap: false,
                         ),
                       ),
                     ),

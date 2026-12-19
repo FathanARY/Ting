@@ -88,6 +88,7 @@ class TingTheme {
         backgroundColor: c.surfaceElevated,
         contentTextStyle: TingTypography.body(c.textPrimary),
         behavior: SnackBarBehavior.floating,
+        insetPadding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(color: c.borderSubtle, width: 1),
