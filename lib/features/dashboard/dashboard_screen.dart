@@ -227,69 +227,69 @@ class DashboardScreen extends ConsumerWidget {
     WidgetRef ref,
     int currentBudget,
   ) async {
-    final controller = TextEditingController(
-      text: currentBudget > 0 ? currentBudget.toString() : '',
-    );
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        final c = ctx.tingColors;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const TingSheetHandle(),
-              Text(
-                'Monthly Budget',
-                style: TingTypography.screenTitle(c.textPrimary)
-                    .copyWith(fontSize: 18),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Whole Rupiah limit per month (0 to disable).',
-                style: TingTypography.caption(c.textMuted),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                style: TingTypography.sectionTitle(c.textPrimary).copyWith(
-                  fontFeatures: TingTypography.tabularNums,
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [currentBudget > 0 ? currentBudget.toString() : ''],
+        builder: (ctx, controllers) {
+          final controller = controllers.first;
+          final c = ctx.tingColors;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              0,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Monthly Budget',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
                 ),
-                decoration: InputDecoration(
-                  prefixText: 'Rp ',
-                  prefixStyle: TingTypography.sectionTitle(c.textMuted),
-                  hintText: '6000000',
+                const SizedBox(height: 6),
+                Text(
+                  'Whole Rupiah limit per month (0 to disable).',
+                  style: TingTypography.caption(c.textMuted),
                 ),
-              ),
-              const SizedBox(height: 18),
-              TingPrimaryButton(
-                label: 'Save Budget',
-                onPressed: () async {
-                  final digits =
-                      controller.text.replaceAll(RegExp(r'[^0-9]'), '');
-                  final parsed = int.tryParse(digits) ?? 0;
-                  await ref
-                      .read(databaseProvider)
-                      .setConfig(AppConfigKeys.monthlyBudgetIdr, '$parsed');
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                },
-              ),
-            ],
-          ),
-        );
-      },
+                const SizedBox(height: 16),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  style: TingTypography.sectionTitle(c.textPrimary).copyWith(
+                    fontFeatures: TingTypography.tabularNums,
+                  ),
+                  decoration: InputDecoration(
+                    prefixText: 'Rp ',
+                    prefixStyle: TingTypography.sectionTitle(c.textMuted),
+                    hintText: '6000000',
+                  ),
+                ),
+                const SizedBox(height: 18),
+                TingPrimaryButton(
+                  label: 'Save Budget',
+                  onPressed: () async {
+                    final digits =
+                        controller.text.replaceAll(RegExp(r'[^0-9]'), '');
+                    final parsed = int.tryParse(digits) ?? 0;
+                    await ref
+                        .read(databaseProvider)
+                        .setConfig(AppConfigKeys.monthlyBudgetIdr, '$parsed');
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
-    controller.dispose();
   }
 }
 

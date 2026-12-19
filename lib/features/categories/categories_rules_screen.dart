@@ -378,7 +378,6 @@ class _CategoriesRulesScreenState extends ConsumerState<CategoriesRulesScreen> {
     String? initialCategoryId,
   }) async {
     if (categories.isEmpty) return;
-    final patternCtrl = TextEditingController(text: existing?.pattern ?? '');
     var selectedCatId =
         existing?.categoryId ?? initialCategoryId ?? categories.first.id;
     var isRegex = existing?.isRegex ?? false;
@@ -386,138 +385,140 @@ class _CategoriesRulesScreenState extends ConsumerState<CategoriesRulesScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final c = ctx.tingColors;
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const TingSheetHandle(),
-                  Row(
-                    children: [
-                      Text(
-                        existing == null ? 'New Keyword Rule' : 'Edit Rule',
-                        style: TingTypography.screenTitle(c.textPrimary)
-                            .copyWith(fontSize: 18),
-                      ),
-                      const Spacer(),
-                      if (existing != null)
-                        IconButton(
-                          icon: Icon(
-                            LucideIcons.trash2,
-                            size: 18,
-                            color: c.semanticDanger,
-                          ),
-                          onPressed: () async {
-                            await ref
-                                .read(databaseProvider)
-                                .deleteCategoryRuleById(existing.id);
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                          },
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [existing?.pattern ?? ''],
+        builder: (ctx, controllers) {
+          final patternCtrl = controllers.first;
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  0,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const TingSheetHandle(),
+                    Row(
+                      children: [
+                        Text(
+                          existing == null ? 'New Keyword Rule' : 'Edit Rule',
+                          style: TingTypography.screenTitle(c.textPrimary)
+                              .copyWith(fontSize: 18),
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: patternCtrl,
-                    autofocus: true,
-                    style: TingTypography.body(c.textPrimary),
-                    decoration: const InputDecoration(
-                      hintText: 'Keyword (e.g. fore, indomaret, spotify)',
+                        const Spacer(),
+                        if (existing != null)
+                          IconButton(
+                            icon: Icon(
+                              LucideIcons.trash2,
+                              size: 18,
+                              color: c.semanticDanger,
+                            ),
+                            onPressed: () async {
+                              await ref
+                                  .read(databaseProvider)
+                                  .deleteCategoryRuleById(existing.id);
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            },
+                          ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Category',
-                    style: TingTypography.caption(c.textMuted),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: categories.map((cat) {
-                      final active = cat.id == selectedCatId;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () =>
-                            setModalState(() => selectedCatId = cat.id),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: active ? c.primary : c.surfaceElevated,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: active ? c.primary : c.borderSubtle,
-                            ),
-                          ),
-                          child: Text(
-                            cat.name,
-                            style: TingTypography.caption(
-                              active ? c.onPrimary : c.textPrimary,
-                              weight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      'Match as regular expression',
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: patternCtrl,
+                      autofocus: true,
                       style: TingTypography.body(c.textPrimary),
+                      decoration: const InputDecoration(
+                        hintText: 'Keyword (e.g. fore, indomaret, spotify)',
+                      ),
                     ),
-                    value: isRegex,
-                    activeThumbColor: Colors.white,
-                    activeTrackColor: c.semanticSafe,
-                    onChanged: (v) => setModalState(() => isRegex = v),
-                  ),
-                  const SizedBox(height: 12),
-                  TingPrimaryButton(
-                    label: existing == null ? 'Save Rule' : 'Update Rule',
-                    onPressed: () async {
-                      final pattern = patternCtrl.text.trim();
-                      if (pattern.isEmpty) return;
-                      await ref.read(databaseProvider).upsertCategoryRule(
-                            CategoryRulesCompanion.insert(
-                              id: existing?.id ?? const Uuid().v4(),
-                              categoryId: selectedCatId,
-                              pattern: pattern,
-                              isRegex: Value(isRegex),
-                              priority: Value(existing?.priority ?? 110),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Category',
+                      style: TingTypography.caption(c.textMuted),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: categories.map((cat) {
+                        final active = cat.id == selectedCatId;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () =>
+                              setModalState(() => selectedCatId = cat.id),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
                             ),
-                          );
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+                            decoration: BoxDecoration(
+                              color: active ? c.primary : c.surfaceElevated,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: active ? c.primary : c.borderSubtle,
+                              ),
+                            ),
+                            child: Text(
+                              cat.name,
+                              style: TingTypography.caption(
+                                active ? c.onPrimary : c.textPrimary,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        'Match as regular expression',
+                        style: TingTypography.body(c.textPrimary),
+                      ),
+                      value: isRegex,
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: c.semanticSafe,
+                      onChanged: (v) => setModalState(() => isRegex = v),
+                    ),
+                    const SizedBox(height: 12),
+                    TingPrimaryButton(
+                      label: existing == null ? 'Save Rule' : 'Update Rule',
+                      onPressed: () async {
+                        final pattern = patternCtrl.text.trim();
+                        if (pattern.isEmpty) return;
+                        await ref.read(databaseProvider).upsertCategoryRule(
+                              CategoryRulesCompanion.insert(
+                                id: existing?.id ?? const Uuid().v4(),
+                                categoryId: selectedCatId,
+                                pattern: pattern,
+                                isRegex: Value(isRegex),
+                                priority: Value(existing?.priority ?? 110),
+                              ),
+                            );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
-    patternCtrl.dispose();
   }
 
   Future<void> _showCategoryEditorSheet(
     BuildContext context, {
     Category? existing,
   }) async {
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
     var type = existing?.type ?? 'expense';
     var selectedColor =
         existing?.colorHex ?? CategoryIconRegistry.colorPalette.first;
@@ -526,141 +527,145 @@ class _CategoriesRulesScreenState extends ConsumerState<CategoriesRulesScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final c = ctx.tingColors;
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const TingSheetHandle(),
-                  Row(
-                    children: [
-                      Text(
-                        existing == null ? 'New Category' : 'Edit Category',
-                        style: TingTypography.screenTitle(c.textPrimary)
-                            .copyWith(fontSize: 18),
-                      ),
-                      const Spacer(),
-                      if (existing != null && !existing.isDefault)
-                        IconButton(
-                          icon: Icon(
-                            LucideIcons.trash2,
-                            size: 18,
-                            color: c.semanticDanger,
-                          ),
-                          onPressed: () async {
-                            await ref
-                                .read(databaseProvider)
-                                .deleteCategoryById(existing.id);
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                          },
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [existing?.name ?? ''],
+        builder: (ctx, controllers) {
+          final nameCtrl = controllers.first;
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  0,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const TingSheetHandle(),
+                    Row(
+                      children: [
+                        Text(
+                          existing == null ? 'New Category' : 'Edit Category',
+                          style: TingTypography.screenTitle(c.textPrimary)
+                              .copyWith(fontSize: 18),
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: nameCtrl,
-                    autofocus: existing == null,
-                    style: TingTypography.body(c.textPrimary),
-                    decoration: const InputDecoration(
-                      hintText: 'Category name',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TingSegmentedControl<String>(
-                    expand: true,
-                    items: const [
-                      (value: 'expense', label: 'Expense'),
-                      (value: 'income', label: 'Income'),
-                    ],
-                    selected: type,
-                    onChanged: (v) => setModalState(() => type = v),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: CategoryIconRegistry.colorPalette.map((hex) {
-                      final active = hex == selectedColor;
-                      return GestureDetector(
-                        onTap: () => setModalState(() => selectedColor = hex),
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            color: TingColors.fromHex(hex),
-                            shape: BoxShape.circle,
-                            border: active
-                                ? Border.all(color: c.primary, width: 2.5)
-                                : null,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: CategoryIconRegistry.icons.keys.map((key) {
-                      final active = key == selectedIcon;
-                      return GestureDetector(
-                        onTap: () => setModalState(() => selectedIcon = key),
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: active ? c.primary : c.surfaceElevated,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: c.borderSubtle),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            CategoryIconRegistry.resolve(key),
-                            size: 18,
-                            color: active ? c.onPrimary : c.textSecondary,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 18),
-                  TingPrimaryButton(
-                    label:
-                        existing == null ? 'Create Category' : 'Save Category',
-                    onPressed: () async {
-                      final name = nameCtrl.text.trim();
-                      if (name.isEmpty) return;
-                      await ref.read(databaseProvider).upsertCategory(
-                            CategoriesCompanion.insert(
-                              id: existing?.id ?? const Uuid().v4(),
-                              name: name,
-                              type: type,
-                              icon: selectedIcon,
-                              colorHex: selectedColor,
-                              isDefault: Value(existing?.isDefault ?? false),
+                        const Spacer(),
+                        if (existing != null && !existing.isDefault)
+                          IconButton(
+                            icon: Icon(
+                              LucideIcons.trash2,
+                              size: 18,
+                              color: c.semanticDanger,
                             ),
-                          );
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+                            onPressed: () async {
+                              await ref
+                                  .read(databaseProvider)
+                                  .deleteCategoryById(existing.id);
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: nameCtrl,
+                      autofocus: existing == null,
+                      style: TingTypography.body(c.textPrimary),
+                      decoration: const InputDecoration(
+                        hintText: 'Category name',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TingSegmentedControl<String>(
+                      expand: true,
+                      items: const [
+                        (value: 'expense', label: 'Expense'),
+                        (value: 'income', label: 'Income'),
+                      ],
+                      selected: type,
+                      onChanged: (v) => setModalState(() => type = v),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: CategoryIconRegistry.colorPalette.map((hex) {
+                        final active = hex == selectedColor;
+                        return GestureDetector(
+                          onTap: () => setModalState(() => selectedColor = hex),
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: TingColors.fromHex(hex),
+                              shape: BoxShape.circle,
+                              border: active
+                                  ? Border.all(color: c.primary, width: 2.5)
+                                  : null,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: CategoryIconRegistry.icons.keys.map((key) {
+                        final active = key == selectedIcon;
+                        return GestureDetector(
+                          onTap: () => setModalState(() => selectedIcon = key),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: active ? c.primary : c.surfaceElevated,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              CategoryIconRegistry.resolve(key),
+                              size: 18,
+                              color: active ? c.onPrimary : c.textSecondary,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 18),
+                    TingPrimaryButton(
+                      label: existing == null
+                          ? 'Create Category'
+                          : 'Save Category',
+                      onPressed: () async {
+                        final name = nameCtrl.text.trim();
+                        if (name.isEmpty) return;
+                        await ref.read(databaseProvider).upsertCategory(
+                              CategoriesCompanion.insert(
+                                id: existing?.id ?? const Uuid().v4(),
+                                name: name,
+                                type: type,
+                                icon: selectedIcon,
+                                colorHex: selectedColor,
+                                isDefault: Value(existing?.isDefault ?? false),
+                              ),
+                            );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
-    nameCtrl.dispose();
   }
 }
 

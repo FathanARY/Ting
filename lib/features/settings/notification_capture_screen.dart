@@ -329,124 +329,126 @@ class _NotificationCaptureScreenState
         )
         .toList();
 
-    final searchCtrl = TextEditingController();
     var filter = '';
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final c = ctx.tingColors;
-            final q = filter.trim().toLowerCase();
-            final visible = available.where((app) {
-              if (q.isEmpty) return true;
-              return app.appName.toLowerCase().contains(q);
-            }).toList();
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: const [''],
+        builder: (ctx, controllers) {
+          final searchCtrl = controllers.first;
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+              final q = filter.trim().toLowerCase();
+              final visible = available.where((app) {
+                if (q.isEmpty) return true;
+                return app.appName.toLowerCase().contains(q);
+              }).toList();
 
-            return SizedBox(
-              height: MediaQuery.of(ctx).size.height * 0.72,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const TingSheetHandle(),
-                    Row(
-                      children: [
-                        Text(
-                          'Add App',
-                          style: TingTypography.screenTitle(c.textPrimary)
-                              .copyWith(fontSize: 18),
-                        ),
-                        const Spacer(),
-                        TingCircleIconButton(
-                          icon: LucideIcons.x,
-                          size: 32,
-                          iconSize: 15,
-                          onTap: () => Navigator.of(ctx).pop(),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: searchCtrl,
-                      style: TingTypography.body(c.textPrimary),
-                      onChanged: (v) => setModalState(() => filter = v),
-                      decoration: InputDecoration(
-                        hintText: 'Search installed apps...',
-                        prefixIcon: Icon(
-                          LucideIcons.search,
-                          size: 17,
-                          color: c.textMuted,
+              return SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.72,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const TingSheetHandle(),
+                      Row(
+                        children: [
+                          Text(
+                            'Add App',
+                            style: TingTypography.screenTitle(c.textPrimary)
+                                .copyWith(fontSize: 18),
+                          ),
+                          const Spacer(),
+                          TingCircleIconButton(
+                            icon: LucideIcons.x,
+                            size: 32,
+                            iconSize: 15,
+                            onTap: () => Navigator.of(ctx).pop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: searchCtrl,
+                        style: TingTypography.body(c.textPrimary),
+                        onChanged: (v) => setModalState(() => filter = v),
+                        decoration: InputDecoration(
+                          hintText: 'Search installed apps...',
+                          prefixIcon: Icon(
+                            LucideIcons.search,
+                            size: 17,
+                            color: c.textMuted,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: visible.isEmpty
-                          ? Center(
-                              child: Text(
-                                available.isEmpty
-                                    ? 'No additional apps found on this device'
-                                    : 'No matching apps',
-                                style: TingTypography.body(c.textMuted),
-                              ),
-                            )
-                          : ListView.separated(
-                              itemCount: visible.length,
-                              separatorBuilder: (_, _) =>
-                                  Divider(height: 1, color: c.borderSubtle),
-                              itemBuilder: (_, i) {
-                                final app = visible[i];
-                                return ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: Container(
-                                    width: 36,
-                                    height: 36,
-                                    decoration: BoxDecoration(
-                                      color: c.surfaceElevated,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border:
-                                          Border.all(color: c.borderSubtle),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      app.badge,
-                                      style: TingTypography.caption(
-                                        c.textPrimary,
-                                        weight: FontWeight.w700,
+                      const SizedBox(height: 12),
+                      Expanded(
+                        child: visible.isEmpty
+                            ? Center(
+                                child: Text(
+                                  available.isEmpty
+                                      ? 'No additional apps found on this device'
+                                      : 'No matching apps',
+                                  style: TingTypography.body(c.textMuted),
+                                ),
+                              )
+                            : ListView.separated(
+                                itemCount: visible.length,
+                                separatorBuilder: (_, _) =>
+                                    Divider(height: 1, color: c.borderSubtle),
+                                itemBuilder: (_, i) {
+                                  final app = visible[i];
+                                  return ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: Container(
+                                      width: 36,
+                                      height: 36,
+                                      decoration: BoxDecoration(
+                                        color: c.surfaceElevated,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border:
+                                            Border.all(color: c.borderSubtle),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        app.badge,
+                                        style: TingTypography.caption(
+                                          c.textPrimary,
+                                          weight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  title: Text(
-                                    app.appName,
-                                    style: TingTypography.body(c.textPrimary),
-                                  ),
-                                  trailing: Icon(
-                                    LucideIcons.plus,
-                                    size: 18,
-                                    color: c.textSecondary,
-                                  ),
-                                  onTap: () async {
-                                    await bridge.addCustomApp(app);
-                                    if (ctx.mounted) Navigator.of(ctx).pop();
-                                  },
-                                );
-                              },
-                            ),
-                    ),
-                  ],
+                                    title: Text(
+                                      app.appName,
+                                      style: TingTypography.body(c.textPrimary),
+                                    ),
+                                    trailing: Icon(
+                                      LucideIcons.plus,
+                                      size: 18,
+                                      color: c.textSecondary,
+                                    ),
+                                    onTap: () async {
+                                      await bridge.addCustomApp(app);
+                                      if (ctx.mounted) Navigator.of(ctx).pop();
+                                    },
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
-        );
-      },
+              );
+            },
+          );
+        },
+      ),
     );
-    searchCtrl.dispose();
   }
 }
 

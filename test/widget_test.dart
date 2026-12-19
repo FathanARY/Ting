@@ -88,4 +88,58 @@ void main() {
       expect(find.text('-Rp 45.000'), findsWidgets);
     },
   );
+
+  testWidgets(
+    'Editing and dismissing Monthly Budget modal sheets disposes controllers cleanly',
+    (tester) async {
+      final db = TingDatabase(
+        DatabaseConnection(
+          NativeDatabase.memory(),
+          closeStreamsSynchronously: true,
+        ),
+      );
+      addTearDown(db.close);
+
+      tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(db)],
+          child: const TingApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Open Monthly Budget sheet from Dashboard, save Rp 5.000.000
+      await tester.tap(find.text('Monthly Budget'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '5000000');
+      await tester.tap(find.text('Save Budget'));
+      // Pump mid-exit animation frames (when controller.dispose() previously crashed)
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Rp 5.000.000'), findsOneWidget);
+
+      // 2. Open Monthly Budget from Settings and dismiss via barrier tap
+      await tester.tap(find.bySemanticsLabel('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Monthly Budget'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      // 3. Re-open Monthly Budget in Settings and save new amount
+      await tester.tap(find.text('Monthly Budget'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '6000000');
+      await tester.tap(find.text('Save Budget'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(find.text('Rp 6.000.000'), findsOneWidget);
+    },
+  );
 }

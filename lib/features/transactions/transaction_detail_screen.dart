@@ -385,36 +385,32 @@ class _TransactionDetailScreenState
   }
 
   Future<void> _editMerchantDialog() async {
-    final ctrl = TextEditingController(text: _merchantCtrl.text);
     final updated = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => _SingleFieldSheet(
         title: 'Merchant',
-        controller: ctrl,
+        initialText: _merchantCtrl.text,
         hintText: 'Merchant name',
       ),
     );
-    ctrl.dispose();
     if (updated != null && updated.trim().isNotEmpty && mounted) {
       setState(() => _merchantCtrl.text = updated.trim());
     }
   }
 
   Future<void> _editAmountDialog() async {
-    final ctrl = TextEditingController(text: _amount.toString());
     final updated = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => _SingleFieldSheet(
         title: 'Amount (IDR)',
-        controller: ctrl,
+        initialText: _amount.toString(),
         hintText: '50000',
         keyboardType: TextInputType.number,
         prefixText: 'Rp ',
       ),
     );
-    ctrl.dispose();
     if (updated != null && mounted) {
       final parsed = int.tryParse(updated.replaceAll(RegExp(r'[^0-9]'), ''));
       if (parsed != null && parsed > 0) {
@@ -424,17 +420,15 @@ class _TransactionDetailScreenState
   }
 
   Future<void> _editNoteDialog() async {
-    final ctrl = TextEditingController(text: _noteCtrl.text);
     final updated = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => _SingleFieldSheet(
         title: 'Note',
-        controller: ctrl,
+        initialText: _noteCtrl.text,
         hintText: 'Optional note',
       ),
     );
-    ctrl.dispose();
     if (updated != null && mounted) {
       setState(() => _noteCtrl.text = updated.trim());
     }
@@ -676,20 +670,39 @@ class _DetailRow extends StatelessWidget {
   }
 }
 
-class _SingleFieldSheet extends StatelessWidget {
+class _SingleFieldSheet extends StatefulWidget {
   const _SingleFieldSheet({
     required this.title,
-    required this.controller,
+    required this.initialText,
     required this.hintText,
     this.keyboardType = TextInputType.text,
     this.prefixText,
   });
 
   final String title;
-  final TextEditingController controller;
+  final String initialText;
   final String hintText;
   final TextInputType keyboardType;
   final String? prefixText;
+
+  @override
+  State<_SingleFieldSheet> createState() => _SingleFieldSheetState();
+}
+
+class _SingleFieldSheetState extends State<_SingleFieldSheet> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -707,26 +720,26 @@ class _SingleFieldSheet extends StatelessWidget {
         children: [
           const TingSheetHandle(),
           Text(
-            title,
+            widget.title,
             style: TingTypography.screenTitle(c.textPrimary)
                 .copyWith(fontSize: 18),
           ),
           const SizedBox(height: 14),
           TextField(
-            controller: controller,
+            controller: _controller,
             autofocus: true,
-            keyboardType: keyboardType,
+            keyboardType: widget.keyboardType,
             style: TingTypography.body(c.textPrimary),
             decoration: InputDecoration(
-              hintText: hintText,
-              prefixText: prefixText,
+              hintText: widget.hintText,
+              prefixText: widget.prefixText,
               prefixStyle: TingTypography.body(c.textMuted),
             ),
           ),
           const SizedBox(height: 16),
           TingPrimaryButton(
             label: 'Done',
-            onPressed: () => Navigator.of(context).pop(controller.text),
+            onPressed: () => Navigator.of(context).pop(_controller.text),
           ),
         ],
       ),

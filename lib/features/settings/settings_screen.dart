@@ -353,68 +353,68 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
     int currentBudget,
   ) async {
-    final ctrl = TextEditingController(
-      text: currentBudget > 0 ? currentBudget.toString() : '',
-    );
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        final c = ctx.tingColors;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const TingSheetHandle(),
-              Text(
-                'Monthly Budget',
-                style: TingTypography.screenTitle(c.textPrimary)
-                    .copyWith(fontSize: 18),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Whole Rupiah cap per month (0 to disable).',
-                style: TingTypography.caption(c.textMuted),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: ctrl,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                style: TingTypography.sectionTitle(c.textPrimary).copyWith(
-                  fontFeatures: TingTypography.tabularNums,
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [currentBudget > 0 ? currentBudget.toString() : ''],
+        builder: (ctx, controllers) {
+          final ctrl = controllers.first;
+          final c = ctx.tingColors;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              0,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Monthly Budget',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
                 ),
-                decoration: InputDecoration(
-                  prefixText: 'Rp ',
-                  prefixStyle: TingTypography.sectionTitle(c.textMuted),
-                  hintText: '6000000',
+                const SizedBox(height: 6),
+                Text(
+                  'Whole Rupiah cap per month (0 to disable).',
+                  style: TingTypography.caption(c.textMuted),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TingPrimaryButton(
-                label: 'Save Budget',
-                onPressed: () async {
-                  final digits = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-                  final parsed = int.tryParse(digits) ?? 0;
-                  await ref
-                      .read(databaseProvider)
-                      .setConfig(AppConfigKeys.monthlyBudgetIdr, '$parsed');
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                },
-              ),
-            ],
-          ),
-        );
-      },
+                const SizedBox(height: 14),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  style: TingTypography.sectionTitle(c.textPrimary).copyWith(
+                    fontFeatures: TingTypography.tabularNums,
+                  ),
+                  decoration: InputDecoration(
+                    prefixText: 'Rp ',
+                    prefixStyle: TingTypography.sectionTitle(c.textMuted),
+                    hintText: '6000000',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TingPrimaryButton(
+                  label: 'Save Budget',
+                  onPressed: () async {
+                    final digits = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+                    final parsed = int.tryParse(digits) ?? 0;
+                    await ref
+                        .read(databaseProvider)
+                        .setConfig(AppConfigKeys.monthlyBudgetIdr, '$parsed');
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
-    ctrl.dispose();
   }
 
   Future<void> _pickThemeMode(
@@ -518,122 +518,124 @@ class SettingsScreen extends ConsumerWidget {
       ),
     ];
 
-    final textCtrl = TextEditingController(text: presets.first.text);
     var source = presets.first.source;
     var method = presets.first.method;
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final c = ctx.tingColors;
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const TingSheetHandle(),
-                  Text(
-                    'Simulate Capture',
-                    style: TingTypography.screenTitle(c.textPrimary)
-                        .copyWith(fontSize: 18),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Runs a raw notification or email through Ting\'s parser, deduplicator, and auto-categorizer.',
-                    style: TingTypography.caption(c.textMuted),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: presets.map((p) {
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () {
-                          setModalState(() {
-                            source = p.source;
-                            method = p.method;
-                            textCtrl.text = p.text;
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.surfaceElevated,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: c.borderSubtle),
-                          ),
-                          child: Text(
-                            p.label,
-                            style: TingTypography.caption(c.textPrimary),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: textCtrl,
-                    maxLines: 3,
-                    style: TingTypography.monoLog(c.textPrimary),
-                    decoration: const InputDecoration(
-                      hintText: 'Paste Indonesian bank notification text...',
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [presets.first.text],
+        builder: (ctx, controllers) {
+          final textCtrl = controllers.first;
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  0,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const TingSheetHandle(),
+                    Text(
+                      'Simulate Capture',
+                      style: TingTypography.screenTitle(c.textPrimary)
+                          .copyWith(fontSize: 18),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  TingPrimaryButton(
-                    label: 'Run Through Pipeline',
-                    onPressed: () async {
-                      final rawText = textCtrl.text.trim();
-                      if (rawText.isEmpty) return;
-                      final res =
-                          await ref.read(ingestionPipelineProvider).ingest(
-                                RawInput(
-                                  sourceApp: source,
-                                  rawText: rawText,
-                                  timestamp: DateTime.now(),
-                                  captureMethod: method,
-                                ),
-                              );
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      if (context.mounted) {
-                        final msg = switch (res.status) {
-                          RawLogStatus.parsed =>
-                            'Parsed & saved to Transactions',
-                          RawLogStatus.duplicate => res.wasTier2Merged
-                              ? 'Duplicate detected & merged (within ±5 min)'
-                              : 'Exact duplicate skipped',
-                          RawLogStatus.ignored =>
-                            'Ignored (${res.errorReason ?? 'non-financial'})',
-                          _ =>
-                            'Failed (${res.errorReason ?? 'logged in Raw Logs'})',
-                        };
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(msg)),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Runs a raw notification or email through Ting\'s parser, deduplicator, and auto-categorizer.',
+                      style: TingTypography.caption(c.textMuted),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: presets.map((p) {
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            setModalState(() {
+                              source = p.source;
+                              method = p.method;
+                              textCtrl.text = p.text;
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.surfaceElevated,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: Text(
+                              p.label,
+                              style: TingTypography.caption(c.textPrimary),
+                            ),
+                          ),
                         );
-                      }
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: textCtrl,
+                      maxLines: 3,
+                      style: TingTypography.monoLog(c.textPrimary),
+                      decoration: const InputDecoration(
+                        hintText: 'Paste Indonesian bank notification text...',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TingPrimaryButton(
+                      label: 'Run Through Pipeline',
+                      onPressed: () async {
+                        final rawText = textCtrl.text.trim();
+                        if (rawText.isEmpty) return;
+                        final res =
+                            await ref.read(ingestionPipelineProvider).ingest(
+                                  RawInput(
+                                    sourceApp: source,
+                                    rawText: rawText,
+                                    timestamp: DateTime.now(),
+                                    captureMethod: method,
+                                  ),
+                                );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (context.mounted) {
+                          final msg = switch (res.status) {
+                            RawLogStatus.parsed =>
+                              'Parsed & saved to Transactions',
+                            RawLogStatus.duplicate => res.wasTier2Merged
+                                ? 'Duplicate detected & merged (within ±5 min)'
+                                : 'Exact duplicate skipped',
+                            RawLogStatus.ignored =>
+                              'Ignored (${res.errorReason ?? 'non-financial'})',
+                            _ =>
+                              'Failed (${res.errorReason ?? 'logged in Raw Logs'})',
+                          };
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(msg)),
+                          );
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
-    textCtrl.dispose();
   }
 
   Future<void> _confirmClearData(BuildContext context, WidgetRef ref) async {

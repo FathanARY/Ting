@@ -490,60 +490,60 @@ class _SubscriptionFormSheetState
   }
 
   Future<void> _openAmountDialog() async {
-    final ctrl = TextEditingController(
-      text: _amountInt > 0 ? _amountInt.toString() : '',
-    );
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        final c = ctx.tingColors;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const TingSheetHandle(),
-              Text(
-                'Billing Amount',
-                style: TingTypography.screenTitle(c.textPrimary)
-                    .copyWith(fontSize: 18),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrl,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                style: TingTypography.sectionTitle(c.textPrimary).copyWith(
-                  fontFeatures: TingTypography.tabularNums,
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [_amountInt > 0 ? _amountInt.toString() : ''],
+        builder: (ctx, controllers) {
+          final ctrl = controllers.first;
+          final c = ctx.tingColors;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              0,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Billing Amount',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
                 ),
-                decoration: InputDecoration(
-                  prefixText: 'Rp ',
-                  prefixStyle: TingTypography.sectionTitle(c.textMuted),
-                  hintText: '120000',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  style: TingTypography.sectionTitle(c.textPrimary).copyWith(
+                    fontFeatures: TingTypography.tabularNums,
+                  ),
+                  decoration: InputDecoration(
+                    prefixText: 'Rp ',
+                    prefixStyle: TingTypography.sectionTitle(c.textMuted),
+                    hintText: '120000',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TingPrimaryButton(
-                label: 'Set Amount',
-                onPressed: () {
-                  final digits = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-                  setState(() => _amountCtrl.text = digits);
-                  Navigator.of(ctx).pop();
-                },
-              ),
-            ],
-          ),
-        );
-      },
+                const SizedBox(height: 16),
+                TingPrimaryButton(
+                  label: 'Set Amount',
+                  onPressed: () {
+                    final digits = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+                    setState(() => _amountCtrl.text = digits);
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
-    ctrl.dispose();
   }
 
   Future<void> _pickNextBillingDate() async {

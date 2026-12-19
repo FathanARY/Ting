@@ -203,74 +203,76 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
       return;
     }
 
-    final ctrl = TextEditingController();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        final c = ctx.tingColors;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const TingSheetHandle(),
-              Text(
-                'Connect Gmail',
-                style: TingTypography.screenTitle(c.textPrimary)
-                    .copyWith(fontSize: 18),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Enter your Google Desktop Client ID for read-only Gmail access, or use IMAP with a Google App Password.',
-                style: TingTypography.caption(c.textMuted),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: ctrl,
-                style: TingTypography.monoLog(c.textPrimary),
-                decoration: const InputDecoration(
-                  hintText: 'xxxx.apps.googleusercontent.com',
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: const [''],
+        builder: (ctx, controllers) {
+          final ctrl = controllers.first;
+          final c = ctx.tingColors;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              0,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Connect Gmail',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TingPrimaryButton(
-                label: 'Continue with Google',
-                onPressed: () async {
-                  final id = ctrl.text.trim();
-                  if (id.isEmpty) return;
-                  Navigator.of(ctx).pop();
-                  await _runGmailConnect(id);
-                },
-              ),
-              const SizedBox(height: 8),
-              Center(
-                child: TextButton(
-                  onPressed: () {
+                const SizedBox(height: 6),
+                Text(
+                  'Enter your Google Desktop Client ID for read-only Gmail access, or use IMAP with a Google App Password.',
+                  style: TingTypography.caption(c.textMuted),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: ctrl,
+                  style: TingTypography.monoLog(c.textPrimary),
+                  decoration: const InputDecoration(
+                    hintText: 'xxxx.apps.googleusercontent.com',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TingPrimaryButton(
+                  label: 'Continue with Google',
+                  onPressed: () async {
+                    final id = ctrl.text.trim();
+                    if (id.isEmpty) return;
                     Navigator.of(ctx).pop();
-                    _openImapSheet();
+                    await _runGmailConnect(id);
                   },
-                  child: Text(
-                    'Use Gmail App Password (IMAP) instead',
-                    style: TingTypography.caption(
-                      c.textSecondary,
-                      weight: FontWeight.w600,
+                ),
+                const SizedBox(height: 8),
+                Center(
+                  child: TextButton(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _openImapSheet();
+                    },
+                    child: Text(
+                      'Use Gmail App Password (IMAP) instead',
+                      style: TingTypography.caption(
+                        c.textSecondary,
+                        weight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
-    ctrl.dispose();
   }
 
   Future<void> _runGmailConnect(String clientId) async {
@@ -306,10 +308,6 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
 
   Future<void> _openImapSheet() async {
     var selectedPreset = ImapServerPreset.presets.first;
-    final emailCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
-    final hostCtrl = TextEditingController(text: selectedPreset.host);
-    final portCtrl = TextEditingController(text: '${selectedPreset.port}');
     var obscure = true;
     var connecting = false;
     String? inlineError;
@@ -318,275 +316,279 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final c = ctx.tingColors;
-            return SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  20,
-                  0,
-                  20,
-                  MediaQuery.of(ctx).viewInsets.bottom + 24,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const TingSheetHandle(),
-                    Row(
-                      children: [
-                        Text(
-                          'Connect via IMAP',
-                          style: TingTypography.screenTitle(c.textPrimary)
-                              .copyWith(fontSize: 18),
-                        ),
-                        const Spacer(),
-                        TingCircleIconButton(
-                          icon: LucideIcons.x,
-                          size: 32,
-                          iconSize: 15,
-                          onTap: () => Navigator.of(ctx).pop(),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: ImapServerPreset.presets.map((preset) {
-                        final active = preset.label == selectedPreset.label;
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(999),
-                          onTap: () {
-                            setModalState(() {
-                              selectedPreset = preset;
-                              if (preset.host.isNotEmpty) {
-                                hostCtrl.text = preset.host;
-                              }
-                              portCtrl.text = '${preset.port}';
-                            });
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: active ? c.primary : c.surfaceElevated,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: active ? c.primary : c.borderSubtle,
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: ['', '', selectedPreset.host, '${selectedPreset.port}'],
+        builder: (ctx, controllers) {
+          final emailCtrl = controllers[0];
+          final passCtrl = controllers[1];
+          final hostCtrl = controllers[2];
+          final portCtrl = controllers[3];
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+              return SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    0,
+                    20,
+                    MediaQuery.of(ctx).viewInsets.bottom + 24,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const TingSheetHandle(),
+                      Row(
+                        children: [
+                          Text(
+                            'Connect via IMAP',
+                            style: TingTypography.screenTitle(c.textPrimary)
+                                .copyWith(fontSize: 18),
+                          ),
+                          const Spacer(),
+                          TingCircleIconButton(
+                            icon: LucideIcons.x,
+                            size: 32,
+                            iconSize: 15,
+                            onTap: () => Navigator.of(ctx).pop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: ImapServerPreset.presets.map((preset) {
+                          final active = preset.label == selectedPreset.label;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () {
+                              setModalState(() {
+                                selectedPreset = preset;
+                                if (preset.host.isNotEmpty) {
+                                  hostCtrl.text = preset.host;
+                                }
+                                portCtrl.text = '${preset.port}';
+                              });
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: active ? c.primary : c.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: active ? c.primary : c.borderSubtle,
+                                ),
+                              ),
+                              child: Text(
+                                preset.label,
+                                style: TingTypography.caption(
+                                  active ? c.onPrimary : c.textPrimary,
+                                  weight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                            child: Text(
-                              preset.label,
-                              style: TingTypography.caption(
-                                active ? c.onPrimary : c.textPrimary,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      selectedPreset.hint,
-                      style: TingTypography.caption(c.textMuted),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: emailCtrl,
-                      keyboardType: TextInputType.emailAddress,
-                      style: TingTypography.body(c.textPrimary),
-                      decoration: const InputDecoration(
-                        hintText: 'Email address',
+                          );
+                        }).toList(),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: passCtrl,
-                      obscureText: obscure,
-                      style: TingTypography.body(c.textPrimary),
-                      decoration: InputDecoration(
-                        hintText: 'App password',
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            obscure ? LucideIcons.eye : LucideIcons.eyeOff,
-                            size: 16,
-                            color: c.textMuted,
-                          ),
-                          onPressed: () =>
-                              setModalState(() => obscure = !obscure),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: TextField(
-                            controller: hostCtrl,
-                            style: TingTypography.monoLog(c.textPrimary),
-                            decoration: const InputDecoration(
-                              hintText: 'imap.gmail.com',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: portCtrl,
-                            keyboardType: TextInputType.number,
-                            style: TingTypography.monoLog(c.textPrimary),
-                            decoration: const InputDecoration(
-                              hintText: '993',
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (inlineError != null) ...[
                       const SizedBox(height: 10),
                       Text(
-                        inlineError!,
-                        style: TingTypography.caption(c.semanticDanger),
+                        selectedPreset.hint,
+                        style: TingTypography.caption(c.textMuted),
                       ),
-                    ],
-                    const SizedBox(height: 18),
-                    TingPrimaryButton(
-                      label: connecting ? 'Connecting...' : 'Connect & Sync',
-                      enabled: !connecting,
-                      onPressed: () async {
-                        final email = emailCtrl.text.trim();
-                        final pass = passCtrl.text.trim();
-                        final host = hostCtrl.text.trim();
-                        final port = int.tryParse(portCtrl.text.trim()) ?? 993;
-                        if (email.isEmpty || pass.isEmpty || host.isEmpty) {
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        style: TingTypography.body(c.textPrimary),
+                        decoration: const InputDecoration(
+                          hintText: 'Email address',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: passCtrl,
+                        obscureText: obscure,
+                        style: TingTypography.body(c.textPrimary),
+                        decoration: InputDecoration(
+                          hintText: 'App password',
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              obscure ? LucideIcons.eye : LucideIcons.eyeOff,
+                              size: 16,
+                              color: c.textMuted,
+                            ),
+                            onPressed: () =>
+                                setModalState(() => obscure = !obscure),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: TextField(
+                              controller: hostCtrl,
+                              style: TingTypography.monoLog(c.textPrimary),
+                              decoration: const InputDecoration(
+                                hintText: 'imap.gmail.com',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: portCtrl,
+                              keyboardType: TextInputType.number,
+                              style: TingTypography.monoLog(c.textPrimary),
+                              decoration: const InputDecoration(
+                                hintText: '993',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (inlineError != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          inlineError!,
+                          style: TingTypography.caption(c.semanticDanger),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      TingPrimaryButton(
+                        label: connecting ? 'Connecting...' : 'Connect & Sync',
+                        enabled: !connecting,
+                        onPressed: () async {
+                          final email = emailCtrl.text.trim();
+                          final pass = passCtrl.text.trim();
+                          final host = hostCtrl.text.trim();
+                          final port = int.tryParse(portCtrl.text.trim()) ?? 993;
+                          if (email.isEmpty || pass.isEmpty || host.isEmpty) {
+                            setModalState(() {
+                              inlineError =
+                                  'Fill in email, app password, and host.';
+                            });
+                            return;
+                          }
                           setModalState(() {
-                            inlineError = 'Fill in email, app password, and host.';
+                            connecting = true;
+                            inlineError = null;
                           });
-                          return;
-                        }
-                        setModalState(() {
-                          connecting = true;
-                          inlineError = null;
-                        });
-                        try {
-                          final summary = await ref
-                              .read(emailIngestorProvider)
-                              .connectImap(
-                                ImapCredentials(
-                                  email: email,
-                                  password: pass,
-                                  host: host,
-                                  port: port,
-                                  isSecure: true,
+                          try {
+                            final summary = await ref
+                                .read(emailIngestorProvider)
+                                .connectImap(
+                                  ImapCredentials(
+                                    email: email,
+                                    password: pass,
+                                    host: host,
+                                    port: port,
+                                    isSecure: true,
+                                  ),
+                                );
+                            ref.invalidate(emailAccountStateProvider);
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    summary.hasError
+                                        ? summary.errorMessage!
+                                        : 'IMAP connected · ${summary.parsed} new captured',
+                                  ),
                                 ),
                               );
-                          ref.invalidate(emailAccountStateProvider);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  summary.hasError
-                                      ? summary.errorMessage!
-                                      : 'IMAP connected · ${summary.parsed} new captured',
-                                ),
-                              ),
-                            );
+                            }
+                          } catch (_) {
+                            setModalState(() {
+                              connecting = false;
+                              inlineError =
+                                  'Could not connect. Check email, app password, and host.';
+                            });
                           }
-                        } catch (_) {
-                          setModalState(() {
-                            connecting = false;
-                            inlineError =
-                                'Could not connect. Check email, app password, and host.';
-                          });
-                        }
-                      },
-                    ),
-                  ],
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
-        );
-      },
+              );
+            },
+          );
+        },
+      ),
     );
-
-    emailCtrl.dispose();
-    passCtrl.dispose();
-    hostCtrl.dispose();
-    portCtrl.dispose();
   }
 
   Future<void> _openAddSenderSheet() async {
-    final titleCtrl = TextEditingController();
-    final patternCtrl = TextEditingController();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        final c = ctx.tingColors;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const TingSheetHandle(),
-              Text(
-                'Add Allowed Sender',
-                style: TingTypography.screenTitle(c.textPrimary)
-                    .copyWith(fontSize: 18),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: titleCtrl,
-                textCapitalization: TextCapitalization.words,
-                style: TingTypography.body(c.textPrimary),
-                decoration: const InputDecoration(
-                  hintText: 'Label (e.g. OCBC or Superbank)',
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: const ['', ''],
+        builder: (ctx, controllers) {
+          final titleCtrl = controllers[0];
+          final patternCtrl = controllers[1];
+          final c = ctx.tingColors;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              0,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Add Allowed Sender',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: patternCtrl,
-                keyboardType: TextInputType.emailAddress,
-                style: TingTypography.monoLog(c.textPrimary),
-                decoration: const InputDecoration(
-                  hintText: 'Email or domain (e.g. ocbc.id)',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: titleCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  style: TingTypography.body(c.textPrimary),
+                  decoration: const InputDecoration(
+                    hintText: 'Label (e.g. OCBC or Superbank)',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TingPrimaryButton(
-                label: 'Add Sender',
-                onPressed: () async {
-                  if (patternCtrl.text.trim().isEmpty) return;
-                  await ref.read(emailIngestorProvider).addCustomSender(
-                        title: titleCtrl.text.trim(),
-                        pattern: patternCtrl.text.trim(),
-                      );
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                },
-              ),
-            ],
-          ),
-        );
-      },
+                const SizedBox(height: 10),
+                TextField(
+                  controller: patternCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  style: TingTypography.monoLog(c.textPrimary),
+                  decoration: const InputDecoration(
+                    hintText: 'Email or domain (e.g. ocbc.id)',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TingPrimaryButton(
+                  label: 'Add Sender',
+                  onPressed: () async {
+                    if (patternCtrl.text.trim().isEmpty) return;
+                    await ref.read(emailIngestorProvider).addCustomSender(
+                          title: titleCtrl.text.trim(),
+                          pattern: patternCtrl.text.trim(),
+                        );
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
-    titleCtrl.dispose();
-    patternCtrl.dispose();
   }
 
   Future<void> _confirmDisconnect() async {

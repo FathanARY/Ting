@@ -287,120 +287,122 @@ class _CategoryOverrideSheetState
   }
 
   Future<void> _showCreateQuickCategoryDialog(BuildContext context) async {
-    final nameCtrl = TextEditingController();
     var selectedColor = CategoryIconRegistry.colorPalette.first;
     var selectedIcon = 'tag';
 
     final createdId = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final c = ctx.tingColors;
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const TingSheetHandle(),
-                  Text(
-                    'New Category',
-                    style: TingTypography.screenTitle(c.textPrimary)
-                        .copyWith(fontSize: 18),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: nameCtrl,
-                    autofocus: true,
-                    style: TingTypography.body(c.textPrimary),
-                    decoration: const InputDecoration(
-                      hintText: 'Category name (e.g. Health)',
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: const [''],
+        builder: (ctx, controllers) {
+          final nameCtrl = controllers.first;
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  0,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const TingSheetHandle(),
+                    Text(
+                      'New Category',
+                      style: TingTypography.screenTitle(c.textPrimary)
+                          .copyWith(fontSize: 18),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: CategoryIconRegistry.colorPalette.map((hex) {
-                      final active = hex == selectedColor;
-                      return GestureDetector(
-                        onTap: () => setModalState(() => selectedColor = hex),
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            color: TingColors.fromHex(hex),
-                            shape: BoxShape.circle,
-                            border: active
-                                ? Border.all(color: c.primary, width: 2.5)
-                                : null,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: CategoryIconRegistry.icons.keys.take(12).map((key) {
-                      final active = key == selectedIcon;
-                      return GestureDetector(
-                        onTap: () => setModalState(() => selectedIcon = key),
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: active ? c.primary : c.surfaceElevated,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: c.borderSubtle),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            CategoryIconRegistry.resolve(key),
-                            size: 18,
-                            color: active ? c.onPrimary : c.textSecondary,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 18),
-                  TingPrimaryButton(
-                    label: 'Create Category',
-                    onPressed: () async {
-                      final name = nameCtrl.text.trim();
-                      if (name.isEmpty) return;
-                      final id = const Uuid().v4();
-                      await ref.read(databaseProvider).upsertCategory(
-                            CategoriesCompanion.insert(
-                              id: id,
-                              name: name,
-                              type: widget.transaction.type,
-                              icon: selectedIcon,
-                              colorHex: selectedColor,
-                              isDefault: const Value(false),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: nameCtrl,
+                      autofocus: true,
+                      style: TingTypography.body(c.textPrimary),
+                      decoration: const InputDecoration(
+                        hintText: 'Category name (e.g. Health)',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: CategoryIconRegistry.colorPalette.map((hex) {
+                        final active = hex == selectedColor;
+                        return GestureDetector(
+                          onTap: () => setModalState(() => selectedColor = hex),
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: TingColors.fromHex(hex),
+                              shape: BoxShape.circle,
+                              border: active
+                                  ? Border.all(color: c.primary, width: 2.5)
+                                  : null,
                             ),
-                          );
-                      if (ctx.mounted) Navigator.of(ctx).pop(id);
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: CategoryIconRegistry.icons.keys.take(12).map((key) {
+                        final active = key == selectedIcon;
+                        return GestureDetector(
+                          onTap: () => setModalState(() => selectedIcon = key),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: active ? c.primary : c.surfaceElevated,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              CategoryIconRegistry.resolve(key),
+                              size: 18,
+                              color: active ? c.onPrimary : c.textSecondary,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 18),
+                    TingPrimaryButton(
+                      label: 'Create Category',
+                      onPressed: () async {
+                        final name = nameCtrl.text.trim();
+                        if (name.isEmpty) return;
+                        final id = const Uuid().v4();
+                        await ref.read(databaseProvider).upsertCategory(
+                              CategoriesCompanion.insert(
+                                id: id,
+                                name: name,
+                                type: widget.transaction.type,
+                                icon: selectedIcon,
+                                colorHex: selectedColor,
+                                isDefault: const Value(false),
+                              ),
+                            );
+                        if (ctx.mounted) Navigator.of(ctx).pop(id);
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
 
-    nameCtrl.dispose();
     if (createdId != null && mounted) {
       setState(() => _selectedCategoryId = createdId);
     }

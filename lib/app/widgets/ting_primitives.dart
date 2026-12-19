@@ -330,3 +330,47 @@ class TingPrimaryButton extends StatelessWidget {
     );
   }
 }
+
+/// Owns one or more [TextEditingController]s for the exact mounted lifetime
+/// of a modal bottom sheet or dialog, disposing them in [State.dispose] ONLY
+/// after route exit animations unmount the widgets (preventing mid-dismiss
+/// "used after disposed" crashes).
+class TingTextControllerHost extends StatefulWidget {
+  const TingTextControllerHost({
+    super.key,
+    required this.initialTexts,
+    required this.builder,
+  });
+
+  final List<String> initialTexts;
+  final Widget Function(
+    BuildContext context,
+    List<TextEditingController> controllers,
+  ) builder;
+
+  @override
+  State<TingTextControllerHost> createState() => _TingTextControllerHostState();
+}
+
+class _TingTextControllerHostState extends State<TingTextControllerHost> {
+  late final List<TextEditingController> _controllers;
+
+  @override
+  void initState() {
+    super.initState();
+    _controllers = [
+      for (final text in widget.initialTexts) TextEditingController(text: text),
+    ];
+  }
+
+  @override
+  void dispose() {
+    for (final ctrl in _controllers) {
+      ctrl.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _controllers);
+}
