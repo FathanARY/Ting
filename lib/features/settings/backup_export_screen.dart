@@ -8,10 +8,19 @@ import '../../app/theme/ting_typography.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/services/backup_export_service.dart';
+import '../ingestion/statement_importer.dart';
+import 'statement_import_screen.dart';
 
 enum _ExcelScope { all, month }
 
-enum _BackupAction { none, savingExcel, sharingExcel, savingBackup, restoring }
+enum _BackupAction {
+  none,
+  savingExcel,
+  sharingExcel,
+  importingStatement,
+  savingBackup,
+  restoring,
+}
 
 /// Backup & Export screen (PRD F6):
 /// - Excel (`.xlsx`) transaction report export (All or Selected Month)
@@ -290,6 +299,19 @@ class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
                   ),
                   const SizedBox(height: 24),
 
+                  _SectionHeading('IMPORT STATEMENT'),
+                  const SizedBox(height: 8),
+                  TingCard(
+                    padding: EdgeInsets.zero,
+                    child: _BackupActionRow(
+                      icon: LucideIcons.fileUp,
+                      title: 'Import Bank Statement',
+                      subtitle: 'PDF, CSV, or Excel (.xlsx) with preview',
+                      onTap: _busy ? null : _pickAndImportStatement,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
                   _SectionHeading('FULL BACKUP'),
                   const SizedBox(height: 8),
                   TingCard(
@@ -367,6 +389,41 @@ class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not export Excel file')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _activeAction = _BackupAction.none);
+    }
+  }
+
+  Future<void> _pickAndImportStatement() async {
+    setState(() => _activeAction = _BackupAction.importingStatement);
+    try {
+      final importer = ref.read(statementImporterProvider);
+      final picked = await importer.platform.pickStatementFile();
+      if (picked == null || !mounted) return;
+
+      final summary = await Navigator.of(context).push<StatementCommitSummary>(
+        MaterialPageRoute<StatementCommitSummary>(
+          builder: (_) => StatementImportScreen(file: picked),
+        ),
+      );
+      if (summary == null || !mounted) return;
+
+      final dupSuffix = summary.skippedDuplicatesCount > 0
+          ? ' · ${summary.skippedDuplicatesCount} duplicates skipped'
+          : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported ${summary.importedCount} ${summary.importedCount == 1 ? 'transaction' : 'transactions'}$dupSuffix',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open statement file')),
         );
       }
     } finally {
