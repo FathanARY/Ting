@@ -15,6 +15,8 @@ IconData? captureMethodMicroIcon(CaptureMethod method) {
       return LucideIcons.scanLine;
     case CaptureMethod.iosShortcut:
       return LucideIcons.sparkles;
+    case CaptureMethod.statementImport:
+      return LucideIcons.fileSpreadsheet;
     case CaptureMethod.manual:
       return null;
   }
@@ -31,6 +33,8 @@ String captureMethodDisplaySubtitle(String sourceApp, CaptureMethod method) {
       return 'Receipt Scan';
     case CaptureMethod.iosShortcut:
       return '$sourceApp Shortcut';
+    case CaptureMethod.statementImport:
+      return '$sourceApp Statement';
     case CaptureMethod.manual:
       return sourceApp == 'Cash' ? 'Cash · Manual' : '$sourceApp · Manual';
   }

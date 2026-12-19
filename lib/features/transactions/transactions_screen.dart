@@ -37,11 +37,24 @@ class TransactionsScreen extends ConsumerStatefulWidget {
   ConsumerState<TransactionsScreen> createState() => _TransactionsScreenState();
 }
 
+enum _DateRangePreset {
+  all('All Time'),
+  thisMonth('This Month'),
+  last30Days('Last 30 Days'),
+  custom('Custom Range');
+
+  const _DateRangePreset(this.label);
+  final String label;
+}
+
 class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   final _searchCtrl = TextEditingController();
   _InboxFilter _quickFilter = _InboxFilter.all;
   String? _filterCategoryId;
   String? _filterSourceApp;
+  CaptureMethod? _filterCaptureMethod;
+  _DateRangePreset _dateRangePreset = _DateRangePreset.all;
+  DateTimeRange? _customDateRange;
 
   @override
   void dispose() {
@@ -50,7 +63,40 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   }
 
   bool get _hasAdvancedFilter =>
-      _filterCategoryId != null || _filterSourceApp != null;
+      _filterCategoryId != null ||
+      _filterSourceApp != null ||
+      _filterCaptureMethod != null ||
+      _dateRangePreset != _DateRangePreset.all;
+
+  DateTimeRange? _resolveActiveDateRange() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    switch (_dateRangePreset) {
+      case _DateRangePreset.all:
+        return null;
+      case _DateRangePreset.thisMonth:
+        return DateTimeRange(
+          start: DateTime(now.year, now.month, 1),
+          end: today,
+        );
+      case _DateRangePreset.last30Days:
+        return DateTimeRange(
+          start: today.subtract(const Duration(days: 29)),
+          end: today,
+        );
+      case _DateRangePreset.custom:
+        return _customDateRange;
+    }
+  }
+
+  String _dateRangeBadgeLabel() {
+    if (_dateRangePreset == _DateRangePreset.custom &&
+        _customDateRange != null) {
+      final fmt = DateFormat('d MMM');
+      return '${fmt.format(_customDateRange!.start)} – ${fmt.format(_customDateRange!.end)}';
+    }
+    return _dateRangePreset.label;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -90,6 +136,21 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       }
       if (_filterSourceApp != null && tx.sourceApp != _filterSourceApp) {
         return false;
+      }
+      if (_filterCaptureMethod != null &&
+          CaptureMethod.fromDb(tx.captureMethod) != _filterCaptureMethod) {
+        return false;
+      }
+      final activeRange = _resolveActiveDateRange();
+      if (activeRange != null) {
+        final local = DateTime.fromMillisecondsSinceEpoch(
+          tx.timestamp,
+          isUtc: true,
+        ).toLocal();
+        final day = DateTime(local.year, local.month, local.day);
+        if (day.isBefore(activeRange.start) || day.isAfter(activeRange.end)) {
+          return false;
+        }
       }
       return true;
     }).toList();
@@ -206,10 +267,23 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               spacing: 8,
               runSpacing: 6,
               children: [
+                if (_dateRangePreset != _DateRangePreset.all)
+                  _RemovableFilterTag(
+                    label: _dateRangeBadgeLabel(),
+                    onRemove: () => setState(() {
+                      _dateRangePreset = _DateRangePreset.all;
+                      _customDateRange = null;
+                    }),
+                  ),
                 if (_filterCategoryId != null)
                   _RemovableFilterTag(
                     label: categoriesMap[_filterCategoryId]?.name ?? 'Category',
                     onRemove: () => setState(() => _filterCategoryId = null),
+                  ),
+                if (_filterCaptureMethod != null)
+                  _RemovableFilterTag(
+                    label: _filterCaptureMethod!.label,
+                    onRemove: () => setState(() => _filterCaptureMethod = null),
                   ),
                 if (_filterSourceApp != null)
                   _RemovableFilterTag(
@@ -365,95 +439,148 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             final c = ctx.tingColors;
             return SafeArea(
               top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const TingSheetHandle(),
-                    Row(
-                      children: [
-                        Text(
-                          'Filter Transactions',
-                          style: TingTypography.screenTitle(c.textPrimary)
-                              .copyWith(fontSize: 18),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () {
-                            setState(() {
-                              _filterCategoryId = null;
-                              _filterSourceApp = null;
-                            });
-                            setModalState(() {});
-                          },
-                          child: Text(
-                            'Reset',
-                            style: TingTypography.caption(c.textSecondary),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.82,
+                ),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const TingSheetHandle(),
+                      Row(
+                        children: [
+                          Text(
+                            'Filter Transactions',
+                            style: TingTypography.screenTitle(c.textPrimary)
+                                .copyWith(fontSize: 18),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Category',
-                      style: TingTypography.caption(c.textMuted),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: categories.map((cat) {
-                        final active = _filterCategoryId == cat.id;
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(999),
-                          onTap: () {
-                            setState(() {
-                              _filterCategoryId = active ? null : cat.id;
-                            });
-                            setModalState(() {});
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: active ? c.primary : c.surfaceElevated,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: active ? c.primary : c.borderSubtle,
-                              ),
-                            ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () {
+                              setState(() {
+                                _filterCategoryId = null;
+                                _filterSourceApp = null;
+                                _filterCaptureMethod = null;
+                                _dateRangePreset = _DateRangePreset.all;
+                                _customDateRange = null;
+                              });
+                              setModalState(() {});
+                            },
                             child: Text(
-                              cat.name,
-                              style: TingTypography.caption(
-                                active ? c.onPrimary : c.textPrimary,
-                                weight: FontWeight.w600,
-                              ),
+                              'Reset',
+                              style: TingTypography.caption(c.textSecondary),
                             ),
                           ),
-                        );
-                      }).toList(),
-                    ),
-                    if (availableSources.isNotEmpty) ...[
-                      const SizedBox(height: 16),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
                       Text(
-                        'Source',
+                        'Date Range',
                         style: TingTypography.caption(c.textMuted),
                       ),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: availableSources.map((src) {
-                          final active = _filterSourceApp == src;
+                        children: _DateRangePreset.values.map((preset) {
+                          final active = _dateRangePreset == preset;
+                          final label = preset == _DateRangePreset.custom &&
+                                  active &&
+                                  _customDateRange != null
+                              ? _dateRangeBadgeLabel()
+                              : preset.label;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () async {
+                              if (preset == _DateRangePreset.custom) {
+                                final now = DateTime.now();
+                                final picked = await showDateRangePicker(
+                                  context: ctx,
+                                  firstDate: DateTime(2020, 1, 1),
+                                  lastDate: DateTime(
+                                    now.year,
+                                    now.month,
+                                    now.day,
+                                  ),
+                                  initialDateRange: _customDateRange ??
+                                      DateTimeRange(
+                                        start: DateTime(now.year, now.month, 1),
+                                        end: DateTime(
+                                          now.year,
+                                          now.month,
+                                          now.day,
+                                        ),
+                                      ),
+                                );
+                                if (picked == null) return;
+                                setState(() {
+                                  _dateRangePreset = _DateRangePreset.custom;
+                                  _customDateRange = DateTimeRange(
+                                    start: DateTime(
+                                      picked.start.year,
+                                      picked.start.month,
+                                      picked.start.day,
+                                    ),
+                                    end: DateTime(
+                                      picked.end.year,
+                                      picked.end.month,
+                                      picked.end.day,
+                                    ),
+                                  );
+                                });
+                                setModalState(() {});
+                              } else {
+                                setState(() {
+                                  _dateRangePreset = preset;
+                                  if (preset != _DateRangePreset.custom) {
+                                    _customDateRange = null;
+                                  }
+                                });
+                                setModalState(() {});
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: active ? c.primary : c.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: active ? c.primary : c.borderSubtle,
+                                ),
+                              ),
+                              child: Text(
+                                label,
+                                style: TingTypography.caption(
+                                  active ? c.onPrimary : c.textPrimary,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Capture Method',
+                        style: TingTypography.caption(c.textMuted),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: CaptureMethod.values.map((method) {
+                          final active = _filterCaptureMethod == method;
                           return InkWell(
                             borderRadius: BorderRadius.circular(999),
                             onTap: () {
                               setState(() {
-                                _filterSourceApp = active ? null : src;
+                                _filterCaptureMethod = active ? null : method;
                               });
                               setModalState(() {});
                             },
@@ -470,7 +597,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                                 ),
                               ),
                               child: Text(
-                                src,
+                                method.label,
                                 style: TingTypography.caption(
                                   active ? c.onPrimary : c.textPrimary,
                                   weight: FontWeight.w600,
@@ -480,13 +607,99 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                           );
                         }).toList(),
                       ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Category',
+                        style: TingTypography.caption(c.textMuted),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: categories.map((cat) {
+                          final active = _filterCategoryId == cat.id;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () {
+                              setState(() {
+                                _filterCategoryId = active ? null : cat.id;
+                              });
+                              setModalState(() {});
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: active ? c.primary : c.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: active ? c.primary : c.borderSubtle,
+                                ),
+                              ),
+                              child: Text(
+                                cat.name,
+                                style: TingTypography.caption(
+                                  active ? c.onPrimary : c.textPrimary,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      if (availableSources.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          'Source',
+                          style: TingTypography.caption(c.textMuted),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: availableSources.map((src) {
+                            final active = _filterSourceApp == src;
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () {
+                                setState(() {
+                                  _filterSourceApp = active ? null : src;
+                                });
+                                setModalState(() {});
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: active ? c.primary : c.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: active ? c.primary : c.borderSubtle,
+                                  ),
+                                ),
+                                child: Text(
+                                  src,
+                                  style: TingTypography.caption(
+                                    active ? c.onPrimary : c.textPrimary,
+                                    weight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      TingPrimaryButton(
+                        label: 'Done',
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
                     ],
-                    const SizedBox(height: 20),
-                    TingPrimaryButton(
-                      label: 'Done',
-                      onPressed: () => Navigator.of(ctx).pop(),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             );

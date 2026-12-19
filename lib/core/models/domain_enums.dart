@@ -21,6 +21,7 @@ enum CaptureMethod {
   email('email', 'Email'),
   ocrShare('ocr_share', 'Receipt Scan'),
   iosShortcut('ios_shortcut', 'Shortcut'),
+  statementImport('statement_import', 'Import'),
   manual('manual', 'Manual');
 
   const CaptureMethod(this.dbValue, this.label);
