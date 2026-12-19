@@ -30,7 +30,7 @@ class SettingsScreen extends ConsumerWidget {
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
 
     final themeLabel = switch (themeMode) {
-      ThemeMode.dark => 'OLED Dark',
+      ThemeMode.dark => 'Dark',
       ThemeMode.light => 'Light',
       ThemeMode.system => 'System',
     };
@@ -357,7 +357,7 @@ class SettingsScreen extends ConsumerWidget {
       builder: (ctx) {
         final c = ctx.tingColors;
         final options = [
-          (mode: ThemeMode.dark, value: 'dark', label: 'OLED Dark'),
+          (mode: ThemeMode.dark, value: 'dark', label: 'Dark'),
           (mode: ThemeMode.light, value: 'light', label: 'Light'),
           (mode: ThemeMode.system, value: 'system', label: 'System Default'),
         ];
