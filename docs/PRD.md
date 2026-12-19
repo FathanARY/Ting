@@ -232,7 +232,7 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 ## 6. Functional Requirements (MVP Screens & Flows)
 
 ### F1: Dashboard (Home Tab)
-- Month switcher (default: current month).
+- Horizontal swipeable 3-month slider at the top header (displays 3 visible months at a time, defaults to the current month highlighted brighter, supports horizontal swipe/slide & tap selection to browse older months, stops at the current month with no future months, no `<`/`>` arrow buttons).
 - KPI summary cards: Total Expense, Total Income, Net Cashflow, and Monthly Budget progress bar (warning state at ≥80%, exceeded state at ≥100%).
 - **Daily Spending Trend Chart** (line/bar chart via `fl_chart`).
 - **Category Breakdown Chart** (donut/pie chart + top categories ranked list).
