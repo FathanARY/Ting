@@ -14,6 +14,7 @@ import 'widgets/budget_card.dart';
 import 'widgets/category_breakdown_card.dart';
 import 'widgets/daily_spending_chart.dart';
 import 'widgets/month_slider_header.dart';
+import 'widgets/upcoming_subscriptions_card.dart';
 
 /// Dashboard (Home Tab — F1) implementing `ting-dashboard-v4.png` and docs/DESIGN.md.
 class DashboardScreen extends ConsumerWidget {
@@ -21,10 +22,12 @@ class DashboardScreen extends ConsumerWidget {
     super.key,
     required this.onOpenRawLogs,
     required this.onOpenQuickEntry,
+    required this.onOpenSubscriptions,
   });
 
   final VoidCallback onOpenRawLogs;
   final VoidCallback onOpenQuickEntry;
+  final VoidCallback onOpenSubscriptions;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -206,6 +209,13 @@ class DashboardScreen extends ConsumerWidget {
               const SizedBox(height: 16),
               CategoryBreakdownCard(slices: summary.categoryBreakdown),
             ],
+          ],
+          if ((ref.watch(subscriptionsStreamProvider).valueOrNull ?? const [])
+              .any((s) => s.isActive)) ...[
+            const SizedBox(height: 16),
+            UpcomingSubscriptionsCard(
+              onTapOpenSubscriptions: onOpenSubscriptions,
+            ),
           ],
         ],
       ),

@@ -210,6 +210,74 @@ class SampleDataService {
         updatedAt: nowMs,
       ),
     );
+
+    // Seed sample recurring bills matching Stitch Subscriptions screen.
+    final todayBoundary = DateTime(now.year, now.month, now.day);
+    final sampleSubs = [
+      (
+        id: 'sample_sub_biznet',
+        name: 'Biznet Home Internet',
+        amount: 128000,
+        due: todayBoundary,
+        keyword: 'biznet',
+        categoryId: DefaultCategoryIds.billsUtilities,
+        active: true,
+      ),
+      (
+        id: 'sample_sub_spotify',
+        name: 'Spotify Premium',
+        amount: 55000,
+        due: todayBoundary.add(const Duration(days: 2)),
+        keyword: 'spotify',
+        categoryId: DefaultCategoryIds.subscriptions,
+        active: true,
+      ),
+      (
+        id: 'sample_sub_netflix',
+        name: 'Netflix Standard',
+        amount: 120000,
+        due: todayBoundary.add(const Duration(days: 3)),
+        keyword: 'netflix',
+        categoryId: DefaultCategoryIds.subscriptions,
+        active: true,
+      ),
+      (
+        id: 'sample_sub_icloud',
+        name: 'iCloud+ 200GB',
+        amount: 45000,
+        due: todayBoundary.add(const Duration(days: 9)),
+        keyword: 'icloud',
+        categoryId: DefaultCategoryIds.subscriptions,
+        active: true,
+      ),
+      (
+        id: 'sample_sub_youtube',
+        name: 'YouTube Premium',
+        amount: 69000,
+        due: todayBoundary.add(const Duration(days: 15)),
+        keyword: 'youtube',
+        categoryId: DefaultCategoryIds.subscriptions,
+        active: false,
+      ),
+    ];
+
+    for (final s in sampleSubs) {
+      await _db.upsertSubscription(
+        SubscriptionsCompanion(
+          id: Value(s.id),
+          name: Value(s.name),
+          amount: Value(s.amount),
+          billingCycle: Value(BillingCycle.monthly.dbValue),
+          nextBillingDate: Value(s.due.toUtc().millisecondsSinceEpoch),
+          reminderDaysBefore: const Value(3),
+          matchKeyword: Value(s.keyword),
+          categoryId: Value(s.categoryId),
+          isActive: Value(s.active),
+          createdAt: Value(nowMs),
+          updatedAt: Value(nowMs),
+        ),
+      );
+    }
   }
 
   /// Clears all transactions and raw logs while keeping categories, rules, and theme.

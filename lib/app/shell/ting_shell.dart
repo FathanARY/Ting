@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/database/database_provider.dart';
+import '../../core/services/background_worker.dart';
+import '../../core/services/reminder_service.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/ingestion/android_notif_bridge.dart';
 import '../../features/raw_logs/raw_logs_screen.dart';
@@ -27,9 +30,14 @@ class _TingShellState extends ConsumerState<TingShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       ref.read(androidNotifBridgeProvider).initialize();
+      final reminders = ref.read(reminderServiceProvider);
+      await reminders.initialize();
+      final reminderTime =
+          await ref.read(databaseProvider).getConfig('reminder_time') ?? '09:00';
+      await BackgroundWorker.scheduleDailyReminders(reminderTime);
     });
   }
 
@@ -74,6 +82,7 @@ class _TingShellState extends ConsumerState<TingShell>
               DashboardScreen(
                 onOpenRawLogs: _openRawLogsFailed,
                 onOpenQuickEntry: _openQuickEntry,
+                onOpenSubscriptions: () => setState(() => _tabIndex = 2),
               ),
               TransactionsScreen(
                 onOpenRawLogs: _openRawLogsFailed,

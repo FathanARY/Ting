@@ -9,6 +9,7 @@ import '../../core/database/database_provider.dart';
 import '../../core/database/default_seeds.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
+import '../../core/services/background_worker.dart';
 import '../../core/services/ingestion_pipeline.dart';
 import '../../core/services/sample_data_service.dart';
 import '../../core/utils/idr_formatter.dart';
@@ -28,6 +29,8 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.tingColors;
     final budget = ref.watch(monthlyBudgetIdrProvider).valueOrNull ?? 0;
+    final reminderTime =
+        ref.watch(reminderTimeConfigProvider).valueOrNull ?? '09:00';
     final themeMode =
         ref.watch(themeModeConfigProvider).valueOrNull ?? ThemeMode.dark;
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
@@ -150,15 +153,12 @@ class SettingsScreen extends ConsumerWidget {
                   title: 'Bill Reminders',
                   subtitle: '3 days before',
                   trailing: Text(
-                    '09:00',
+                    reminderTime,
                     style: TingTypography.body(c.textMuted).copyWith(
                       fontFeatures: TingTypography.tabularNums,
                     ),
                   ),
-                  onTap: () => _showPhaseNote(
-                    context,
-                    'Automated daily subscription reminders activate in Phase 3.',
-                  ),
+                  onTap: () => _pickReminderTime(context, ref, reminderTime),
                 ),
               ],
             ),
@@ -303,6 +303,34 @@ class SettingsScreen extends ConsumerWidget {
 
   void _showPhaseNote(BuildContext context, String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _pickReminderTime(
+    BuildContext context,
+    WidgetRef ref,
+    String currentHHmm,
+  ) async {
+    final parts = currentHHmm.split(':');
+    final initial = TimeOfDay(
+      hour: parts.isNotEmpty ? (int.tryParse(parts[0]) ?? 9).clamp(0, 23) : 9,
+      minute: parts.length > 1 ? (int.tryParse(parts[1]) ?? 0).clamp(0, 59) : 0,
+    );
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+    );
+    if (picked == null) return;
+    final formatted =
+        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+    await ref
+        .read(databaseProvider)
+        .setConfig(AppConfigKeys.reminderTime, formatted);
+    await BackgroundWorker.scheduleDailyReminders(formatted);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Daily bill reminders set to $formatted')),
+      );
+    }
   }
 
   Future<void> _editBudget(
