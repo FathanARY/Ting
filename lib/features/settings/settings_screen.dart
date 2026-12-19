@@ -16,7 +16,10 @@ import '../../core/utils/idr_formatter.dart';
 import '../categories/categories_rules_screen.dart';
 import '../ingestion/android_notif_bridge.dart';
 import '../ingestion/android_notif_catalog.dart';
+import '../ingestion/email_ingestor.dart';
+import '../ingestion/email_models.dart';
 import '../raw_logs/raw_logs_screen.dart';
+import 'email_sync_screen.dart';
 import 'notification_capture_screen.dart';
 
 /// Settings & Phase 1 Controls screen matching `ting-settings-clean.png`.
@@ -36,6 +39,8 @@ class SettingsScreen extends ConsumerWidget {
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
     final notifEnabled =
         ref.watch(androidNotifAccessProvider).valueOrNull ?? false;
+    final emailAccount = ref.watch(emailAccountStateProvider).valueOrNull ??
+        const EmailAccountState();
     final allowedPackages = ref.watch(allowedPackagesStreamProvider).valueOrNull ??
         AndroidNotifCatalog.defaultAllowedPackages;
     final customApps =
@@ -106,12 +111,22 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsRow(
                   icon: LucideIcons.mail,
                   title: 'Email Sync',
-                  subtitle: 'Gmail & IMAP',
-                  trailing: _PhaseBadge('Phase 3'),
-                  onTap: () => _showPhaseNote(
-                    context,
-                    'Automatic Gmail & IMAP sync arrives in Phase 3.',
+                  subtitle: emailAccount.isConnected
+                      ? emailAccount.emailAddress
+                      : 'Gmail & IMAP',
+                  trailing: _StatusDotLabel(
+                    label: emailAccount.isConnected ? 'Active' : 'Setup',
+                    color: emailAccount.isConnected
+                        ? c.semanticSafe
+                        : c.textMuted,
                   ),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const EmailSyncScreen(),
+                      ),
+                    );
+                  },
                 ),
                 Divider(height: 1, indent: 58, color: c.borderSubtle),
                 _SettingsRow(

@@ -6,6 +6,7 @@ import '../../core/services/background_worker.dart';
 import '../../core/services/reminder_service.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/ingestion/android_notif_bridge.dart';
+import '../../features/ingestion/email_ingestor.dart';
 import '../../features/raw_logs/raw_logs_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/subscriptions/subscriptions_screen.dart';
@@ -38,6 +39,7 @@ class _TingShellState extends ConsumerState<TingShell>
       final reminderTime =
           await ref.read(databaseProvider).getConfig('reminder_time') ?? '09:00';
       await BackgroundWorker.scheduleDailyReminders(reminderTime);
+      ref.read(emailIngestorProvider).syncIfStale();
     });
   }
 
@@ -52,6 +54,7 @@ class _TingShellState extends ConsumerState<TingShell>
     if (state == AppLifecycleState.resumed) {
       ref.invalidate(androidNotifAccessProvider);
       ref.read(androidNotifBridgeProvider).drainPendingQueue();
+      ref.read(emailIngestorProvider).syncIfStale();
     }
   }
 

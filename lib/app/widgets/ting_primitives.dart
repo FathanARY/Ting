@@ -286,17 +286,20 @@ class TingPrimaryButton extends StatelessWidget {
     super.key,
     required this.label,
     required this.onPressed,
+    this.icon,
     this.enabled = true,
   });
 
   final String label;
   final VoidCallback? onPressed;
+  final IconData? icon;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final c = context.tingColors;
     final isInteractive = enabled && onPressed != null;
+    final fg = isInteractive ? c.onPrimary : c.textMuted;
     return SizedBox(
       width: double.infinity,
       height: 52,
@@ -305,17 +308,23 @@ class TingPrimaryButton extends StatelessWidget {
         style: TextButton.styleFrom(
           backgroundColor:
               isInteractive ? c.primary : c.surfaceElevated,
-          foregroundColor:
-              isInteractive ? c.onPrimary : c.textMuted,
+          foregroundColor: fg,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(999),
           ),
         ),
-        child: Text(
-          label,
-          style: TingTypography.sectionTitle(
-            isInteractive ? c.onPrimary : c.textMuted,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 17, color: fg),
+              const SizedBox(width: 8),
+            ],
+            Text(
+              label,
+              style: TingTypography.sectionTitle(fg),
+            ),
+          ],
         ),
       ),
     );
