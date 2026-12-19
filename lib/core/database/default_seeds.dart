@@ -27,6 +27,8 @@ class AppConfigKeys {
   static const String emailSenderWhitelist = 'email_sender_whitelist';
   static const String emailLastSyncAt = 'email_last_sync_at';
   static const String emailLastSyncError = 'email_last_sync_error';
+  static const String emailSyncIntervalMinutes = 'email_sync_interval_minutes';
+  static const String customParserRules = 'custom_parser_rules';
 }
 
 /// Default Indonesian categories and keyword rules per docs/PRD.md Section 5.3.

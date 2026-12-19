@@ -36,7 +36,45 @@ class EmailIngestor {
   final EmailClientFactory _clientFactory;
 
   static const Duration foregroundThrottle = Duration(minutes: 5);
+  static const int defaultSyncIntervalMinutes = 30;
+  static const List<int> supportedSyncIntervalsMinutes = [15, 30, 60, 180, 0];
   bool _isSyncing = false;
+
+  static int parseSyncIntervalMinutes(String? raw) {
+    final parsed = int.tryParse((raw ?? '').trim());
+    if (parsed == null) return defaultSyncIntervalMinutes;
+    if (supportedSyncIntervalsMinutes.contains(parsed)) return parsed;
+    return defaultSyncIntervalMinutes;
+  }
+
+  static String formatSyncIntervalLabel(int minutes) {
+    if (minutes <= 0) return 'Manual only';
+    if (minutes == 60) return 'Every 1 hour';
+    if (minutes > 60 && minutes % 60 == 0) {
+      return 'Every ${minutes ~/ 60} hours';
+    }
+    return 'Every $minutes min';
+  }
+
+  Future<int> readSyncIntervalMinutes() async {
+    final raw = await _db.getConfig(AppConfigKeys.emailSyncIntervalMinutes);
+    return parseSyncIntervalMinutes(raw);
+  }
+
+  Future<void> setSyncIntervalMinutes(int minutes) async {
+    final normalized = supportedSyncIntervalsMinutes.contains(minutes)
+        ? minutes
+        : defaultSyncIntervalMinutes;
+    await _db.setConfig(
+      AppConfigKeys.emailSyncIntervalMinutes,
+      '$normalized',
+    );
+    final provider = await credentialsStore.readProvider();
+    await BackgroundWorker.scheduleEmailSync(
+      enabled: provider != EmailProviderType.none && normalized > 0,
+      intervalMinutes: normalized,
+    );
+  }
 
   static Future<EmailFetcherClient?> _defaultClientFactory(
     EmailCredentialsStore store,
@@ -147,19 +185,27 @@ class EmailIngestor {
     await client.signInWithPkce(clientId: clientId);
     await _db.setConfig(AppConfigKeys.emailLastSyncAt, '');
     await _db.setConfig(AppConfigKeys.emailLastSyncError, '');
-    await BackgroundWorker.scheduleEmailSync(enabled: true);
+    final interval = await readSyncIntervalMinutes();
+    await BackgroundWorker.scheduleEmailSync(
+      enabled: interval > 0,
+      intervalMinutes: interval,
+    );
     return syncNow();
   }
 
   /// Tests and saves IMAP credentials in `flutter_secure_storage`, schedules
-  /// 30-min background sync, and executes the initial current-month sync.
+  /// periodic background sync, and executes the initial current-month sync.
   Future<EmailSyncSummary> connectImap(ImapCredentials credentials) async {
     final client = ImapMailClient(credentials: credentials);
     await client.testConnection();
     await credentialsStore.saveImapCredentials(credentials);
     await _db.setConfig(AppConfigKeys.emailLastSyncAt, '');
     await _db.setConfig(AppConfigKeys.emailLastSyncError, '');
-    await BackgroundWorker.scheduleEmailSync(enabled: true);
+    final interval = await readSyncIntervalMinutes();
+    await BackgroundWorker.scheduleEmailSync(
+      enabled: interval > 0,
+      intervalMinutes: interval,
+    );
     return syncNow();
   }
 
@@ -341,4 +387,11 @@ final emailLastSyncConfigStreamProvider = StreamProvider<String?>((ref) {
   return ref
       .watch(databaseProvider)
       .watchConfig(AppConfigKeys.emailLastSyncAt);
+});
+
+final emailSyncIntervalStreamProvider = StreamProvider<int>((ref) {
+  return ref
+      .watch(databaseProvider)
+      .watchConfig(AppConfigKeys.emailSyncIntervalMinutes)
+      .map(EmailIngestor.parseSyncIntervalMinutes);
 });

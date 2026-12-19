@@ -28,6 +28,9 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
         const EmailAccountState();
     final senderGroups = ref.watch(emailSenderGroupsStreamProvider).valueOrNull ??
         EmailSenderCatalog.defaults;
+    final syncIntervalMinutes =
+        ref.watch(emailSyncIntervalStreamProvider).valueOrNull ??
+            EmailIngestor.defaultSyncIntervalMinutes;
 
     return Scaffold(
       backgroundColor: c.background,
@@ -91,6 +94,43 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
                         const Spacer(),
                         Text(
                           'Use IMAP',
+                          style: TingTypography.body(
+                            c.textPrimary,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          LucideIcons.chevronRight,
+                          size: 16,
+                          color: c.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Background sync interval picker
+                  TingCard(
+                    radius: 16,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 15,
+                    ),
+                    onTap: _busy
+                        ? null
+                        : () => _openSyncIntervalSheet(syncIntervalMinutes),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Sync Schedule',
+                          style: TingTypography.body(c.textSecondary),
+                        ),
+                        const Spacer(),
+                        Text(
+                          EmailIngestor.formatSyncIntervalLabel(
+                            syncIntervalMinutes,
+                          ),
                           style: TingTypography.body(
                             c.textPrimary,
                             weight: FontWeight.w600,
@@ -171,6 +211,77 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _openSyncIntervalSheet(int currentMinutes) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.tingColors;
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Sync Schedule',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
+                ),
+                const SizedBox(height: 12),
+                TingCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      for (var i = 0;
+                          i < EmailIngestor.supportedSyncIntervalsMinutes.length;
+                          i++) ...[
+                        if (i > 0) Divider(height: 1, color: c.borderSubtle),
+                        Builder(
+                          builder: (_) {
+                            final mins = EmailIngestor
+                                .supportedSyncIntervalsMinutes[i];
+                            final selected = mins == currentMinutes;
+                            return ListTile(
+                              title: Text(
+                                EmailIngestor.formatSyncIntervalLabel(mins),
+                                style: TingTypography.body(
+                                  c.textPrimary,
+                                  weight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              trailing: selected
+                                  ? Icon(
+                                      LucideIcons.check,
+                                      size: 18,
+                                      color: c.primary,
+                                    )
+                                  : null,
+                              onTap: () async {
+                                Navigator.of(ctx).pop();
+                                await ref
+                                    .read(emailIngestorProvider)
+                                    .setSyncIntervalMinutes(mins);
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

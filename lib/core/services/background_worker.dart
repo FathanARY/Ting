@@ -94,22 +94,26 @@ class BackgroundWorker {
     }
   }
 
-  static Future<void> scheduleEmailSync({required bool enabled}) async {
+  static Future<void> scheduleEmailSync({
+    required bool enabled,
+    int intervalMinutes = 30,
+  }) async {
     if (!isSupported) return;
     await initialize();
     if (!_initialized) return;
 
     try {
-      if (!enabled) {
+      if (!enabled || intervalMinutes <= 0) {
         await Workmanager().cancelByUniqueName(
           TingBackgroundTasks.emailSyncUniqueName,
         );
         return;
       }
+      final clampedMinutes = intervalMinutes < 15 ? 15 : intervalMinutes;
       await Workmanager().registerPeriodicTask(
         TingBackgroundTasks.emailSyncUniqueName,
         TingBackgroundTasks.emailSyncTask,
-        frequency: const Duration(minutes: 30),
+        frequency: Duration(minutes: clampedMinutes),
         constraints: Constraints(networkType: NetworkType.connected),
         existingWorkPolicy: ExistingPeriodicWorkPolicy.replace,
       );
