@@ -20,8 +20,10 @@
 -dontwarn javax.imageio.**
 -dontwarn javax.xml.**
 
-# Keep ML Kit Text Recognition Latin models & optional non-Latin script modules
--keep class com.google.mlkit.vision.text.** { *; }
+# Keep ML Kit Text Recognition, Common DI registrars, and optional script modules
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
 -dontwarn com.google.mlkit.vision.text.chinese.**
 -dontwarn com.google.mlkit.vision.text.devanagari.**
 -dontwarn com.google.mlkit.vision.text.japanese.**
