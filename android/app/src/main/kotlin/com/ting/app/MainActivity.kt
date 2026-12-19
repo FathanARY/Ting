@@ -34,6 +34,9 @@ class MainActivity : FlutterActivity() {
     private var pendingTestResult: MethodChannel.Result? = null
     private var pendingImageResult: MethodChannel.Result? = null
     private var pendingCameraFile: File? = null
+    private var pendingSaveResult: MethodChannel.Result? = null
+    private var pendingSaveBytes: ByteArray? = null
+    private var pendingOpenBackupResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -98,7 +101,113 @@ class MainActivity : FlutterActivity() {
                 result.success(rasterizePdfFirstPage(pdfPath))
             }
 
+            "saveExportFile" -> {
+                val bytes = call.argument<ByteArray>("bytes")
+                val fileName = call.argument<String>("fileName") ?: "ting_export"
+                val mimeType = call.argument<String>("mimeType") ?: "*/*"
+                if (bytes == null) {
+                    result.success(false)
+                } else {
+                    launchSaveExportDocument(bytes, fileName, mimeType, result)
+                }
+            }
+
+            "shareExportFile" -> {
+                val bytes = call.argument<ByteArray>("bytes")
+                val fileName = call.argument<String>("fileName") ?: "ting_export"
+                val mimeType = call.argument<String>("mimeType") ?: "*/*"
+                if (bytes == null) {
+                    result.success(false)
+                } else {
+                    result.success(shareExportFile(bytes, fileName, mimeType))
+                }
+            }
+
+            "pickBackupFile" -> {
+                launchOpenBackupDocument(result)
+            }
+
             else -> result.notImplemented()
+        }
+    }
+
+    private fun exportsCacheDir(): File {
+        return File(cacheDir, "exports").apply { mkdirs() }
+    }
+
+    private fun launchSaveExportDocument(
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        result: MethodChannel.Result,
+    ) {
+        if (pendingSaveResult != null) {
+            result.success(false)
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, fileName)
+        }
+        try {
+            pendingSaveBytes = bytes
+            pendingSaveResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_SAVE_EXPORT)
+        } catch (_: Exception) {
+            pendingSaveBytes = null
+            pendingSaveResult = null
+            result.success(false)
+        }
+    }
+
+    private fun shareExportFile(
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+    ): Boolean {
+        return try {
+            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val outFile = File(exportsCacheDir(), safeName)
+            FileOutputStream(outFile).use { it.write(bytes) }
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                outFile,
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "Share $safeName"))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun launchOpenBackupDocument(result: MethodChannel.Result) {
+        if (pendingOpenBackupResult != null) {
+            result.success(null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/json", "text/plain", "application/octet-stream"),
+            )
+        }
+        try {
+            pendingOpenBackupResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_OPEN_BACKUP)
+        } catch (_: Exception) {
+            pendingOpenBackupResult = null
+            result.success(null)
         }
     }
 
@@ -233,6 +342,48 @@ class MainActivity : FlutterActivity() {
                     } else {
                         res.success(null)
                     }
+                }
+            }
+
+            REQ_SAVE_EXPORT -> {
+                val res = pendingSaveResult
+                val bytes = pendingSaveBytes
+                pendingSaveResult = null
+                pendingSaveBytes = null
+                if (res != null) {
+                    val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                    if (uri != null && bytes != null) {
+                        val saved = try {
+                            contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(bytes)
+                                out.flush()
+                            } != null
+                        } catch (_: Exception) {
+                            false
+                        }
+                        res.success(saved)
+                    } else {
+                        res.success(false)
+                    }
+                }
+            }
+
+            REQ_OPEN_BACKUP -> {
+                val res = pendingOpenBackupResult
+                pendingOpenBackupResult = null
+                if (res != null) {
+                    val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                    val content = if (uri != null) {
+                        try {
+                            contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
+                                ?.use { it.readText() }
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                    res.success(content)
                 }
             }
         }
@@ -441,5 +592,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_POST_NOTIF = 4102
         private const val REQ_PICK_RECEIPT = 4103
         private const val REQ_CAPTURE_RECEIPT = 4104
+        private const val REQ_SAVE_EXPORT = 4105
+        private const val REQ_OPEN_BACKUP = 4106
     }
 }
