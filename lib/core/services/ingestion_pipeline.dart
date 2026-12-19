@@ -8,6 +8,7 @@ import '../database/ting_database.dart';
 import '../models/domain_enums.dart';
 import '../models/raw_input.dart';
 import '../parser/auto_categorizer.dart';
+import '../parser/custom_parser_rule.dart';
 import '../parser/deduplicator.dart';
 import '../parser/subscription_matcher.dart';
 import '../parser/transaction_parser.dart';
@@ -150,8 +151,10 @@ class IngestionPipeline {
       );
     }
 
-    // 3. Deterministic pure-Dart parsing.
-    final outcome = parser.parse(input);
+    // 3. Deterministic pure-Dart parsing (including enabled user custom rules).
+    final customRulesRaw = await _db.getConfig(AppConfigKeys.customParserRules);
+    final customRules = CustomParserRule.decodeList(customRulesRaw);
+    final outcome = parser.parse(input, customRules: customRules);
     switch (outcome) {
       case ParseIgnored(:final reason):
         await _db.updateRawLog(

@@ -1,5 +1,6 @@
 import '../models/domain_enums.dart';
 import '../models/raw_input.dart';
+import 'custom_parser_rule.dart';
 
 /// Pure-Dart deterministic parser for Indonesian bank, digital bank, e-wallet,
 /// QRIS, and subscription transaction texts.
@@ -72,7 +73,14 @@ class TransactionParser {
   );
 
   /// Evaluates a [RawInput] into [ParseSuccess], [ParseIgnored], or [ParseFailed].
-  ParseOutcome parse(RawInput input) {
+  ///
+  /// When [customRules] are supplied, enabled rules (sorted by descending
+  /// priority) are evaluated immediately after strict OTP/promo filtering and
+  /// before built-in fallback templates.
+  ParseOutcome parse(
+    RawInput input, {
+    List<CustomParserRule> customRules = const [],
+  }) {
     final text = input.rawText.trim();
     if (text.isEmpty) {
       return const ParseIgnored('Empty message');
@@ -86,6 +94,14 @@ class TransactionParser {
     // 2. Promo / marketing filter (unless explicitly confirmed transaction).
     if (_promoRegex.hasMatch(text) && !_confirmedTxVerbRegex.hasMatch(text)) {
       return const ParseIgnored('Promotional message');
+    }
+
+    // 2b. User-defined custom parser rules (highest priority first).
+    if (customRules.isNotEmpty) {
+      final customOutcome = _tryCustomRules(input, text, customRules);
+      if (customOutcome != null) {
+        return customOutcome;
+      }
     }
 
     // 3. Non-financial chatter filter (no currency/financial tokens at all).
@@ -125,6 +141,79 @@ class TransactionParser {
         matchedTemplate: templateMatch.templateName ?? 'generic_idr',
       ),
     );
+  }
+
+  ParseSuccess? _tryCustomRules(
+    RawInput input,
+    String text,
+    List<CustomParserRule> customRules,
+  ) {
+    final ordered = customRules.where((r) => r.enabled).toList()
+      ..sort((a, b) => b.priority.compareTo(a.priority));
+
+    final haystack = '${input.sourceApp} $text'.toLowerCase();
+
+    for (final rule in ordered) {
+      final needle = rule.sourceContains.trim().toLowerCase();
+      if (needle.isNotEmpty && !haystack.contains(needle)) {
+        continue;
+      }
+
+      RegExpMatch? match;
+      try {
+        final regex = RegExp(
+          rule.pattern,
+          caseSensitive: false,
+          multiLine: true,
+        );
+        match = regex.firstMatch(text);
+      } on FormatException {
+        continue;
+      }
+      if (match == null) continue;
+
+      String? amountRaw;
+      if (match.groupNames.contains('amount')) {
+        amountRaw = match.namedGroup('amount');
+      } else if (match.groupCount >= 1) {
+        amountRaw = match.group(1);
+      }
+
+      final amount = (amountRaw != null && amountRaw.trim().isNotEmpty)
+          ? normalizeIdrAmount(amountRaw)
+          : extractAmountIdr(text);
+      if (amount == null || amount <= 0) continue;
+
+      final resolvedSource = rule.sourceApp.trim().isNotEmpty
+          ? rule.sourceApp.trim()
+          : normalizeSourceApp(input.sourceApp, text);
+      final type = rule.forcedType ?? detectType(text);
+
+      String? merchantRaw;
+      if (match.groupNames.contains('merchant')) {
+        merchantRaw = match.namedGroup('merchant');
+      } else if (match.groupCount >= 2 && !match.groupNames.contains('amount')) {
+        merchantRaw = match.group(2);
+      }
+
+      final merchant = _cleanMerchant(
+        merchantRaw ?? _extractGenericMerchant(text, type) ?? resolvedSource,
+        fallback: resolvedSource,
+      );
+
+      return ParseSuccess(
+        ParsedTransaction(
+          amount: amount,
+          type: type,
+          merchant: merchant,
+          sourceApp: resolvedSource,
+          timestamp: input.timestamp,
+          confidence: 0.96,
+          matchedTemplate: 'custom:${rule.id}',
+        ),
+      );
+    }
+    return null;
   }
 
   /// Extracts the primary integer IDR amount from [text], ignoring trailing
