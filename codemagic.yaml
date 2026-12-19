@@ -6,7 +6,6 @@ workflows:
     environment:
       flutter: stable
       xcode: latest
-      cocoapods: default
       vars:
         # Replace with your iCloud Shortcut URL anytime to enable 1-tap Back Tap setup
         IOS_SHORTCUT_URL: "shortcuts://create-shortcut"
@@ -15,7 +14,6 @@ workflows:
         script: |
           flutter --version
           xcodebuild -version
-          pod --version
       - name: Install dependencies & verify Dart core
         script: |
           flutter pub get

@@ -27,8 +27,8 @@ All Swift source files, `ALTAppGroups` / dynamic App Groups resolution, URL sche
 ## Option 2 — Build Locally in Xcode (macOS, Optional `ShareExtension`)
 
 1. **Signing & App Group on `Runner`:**
-   - Run `flutter pub get && cd ios && pod install && cd ..`.
-   - Open `ios/Runner.xcworkspace` → select the `Runner` target → **Signing & Capabilities**.
+   - Run `flutter pub get` (all iOS plugins resolve automatically via Swift Package Manager — no CocoaPods needed).
+   - Open `ios/Runner.xcodeproj` → select the `Runner` target → **Signing & Capabilities**.
    - Select your personal Apple Developer Team and verify **App Groups** (`group.com.ting.app`).
 2. **Attach the `ShareExtension` Target (Option C Share Sheet, uses +1 App ID):**
    - In Xcode: **File → New → Target → Share Extension**, name it `ShareExtension`, Bundle ID `com.ting.app.ShareExtension`, Deployment Target **iOS 16.0**.

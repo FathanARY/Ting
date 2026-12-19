@@ -31,7 +31,6 @@ jobs:
         run: |
           flutter --version
           xcodebuild -version
-          pod --version
 
       - name: Install Dart dependencies
         run: flutter pub get
