@@ -1,0 +1,355 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ting/core/models/domain_enums.dart';
+import 'package:ting/core/models/raw_input.dart';
+import 'package:ting/core/parser/transaction_parser.dart';
+
+void main() {
+  const parser = TransactionParser();
+  final ts = DateTime(2026, 12, 19, 14, 20);
+
+  group('TransactionParser.normalizeIdrAmount', () {
+    test('normalizes Indonesian and international IDR strings to int', () {
+      expect(TransactionParser.normalizeIdrAmount('50.000'), 50000);
+      expect(TransactionParser.normalizeIdrAmount('50.000,00'), 50000);
+      expect(TransactionParser.normalizeIdrAmount('150,000.00'), 150000);
+      expect(TransactionParser.normalizeIdrAmount('1.250.000'), 1250000);
+      expect(TransactionParser.normalizeIdrAmount('1.250.000,00'), 1250000);
+      expect(TransactionParser.normalizeIdrAmount('45,000'), 45000);
+      expect(TransactionParser.normalizeIdrAmount('38000'), 38000);
+      expect(TransactionParser.normalizeIdrAmount('8.500.000'), 8500000);
+    });
+
+    test('ignores trailing balance figure when both tx amount and saldo exist', () {
+      const msg =
+          'myBCA: Pembayaran QRIS sebesar Rp 38.000 di FORE COFFEE SUDIRMAN berhasil. Sisa saldo Rp 4.120.000.';
+      expect(parser.extractAmountIdr(msg), 38000);
+    });
+  });
+
+  group('Priority Banks: BCA / myBCA & blu by BCA Digital', () {
+    test('parses myBCA QRIS payment', () {
+      final outcome = parser.parse(
+        RawInput(
+          sourceApp: 'BCA',
+          rawText:
+              'myBCA: Pembayaran QRIS sebesar Rp 38.000 di FORE COFFEE SUDIRMAN berhasil. 19/12 14:20',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      );
+
+      expect(outcome, isA<ParseSuccess>());
+      final tx = (outcome as ParseSuccess).transaction;
+      expect(tx.amount, 38000);
+      expect(tx.type, TransactionType.expense);
+      expect(tx.sourceApp, 'BCA');
+      expect(tx.merchant, 'Fore Coffee Sudirman');
+    });
+
+    test('parses BCA mobile transfer out and VA payment', () {
+      final transferOut = parser.parse(
+        RawInput(
+          sourceApp: 'BCA mobile',
+          rawText: 'BCA mobile: Transfer sebesar Rp 150.000 ke ANDI WIJAYA berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(transferOut.transaction.amount, 150000);
+      expect(transferOut.transaction.type, TransactionType.expense);
+      expect(transferOut.transaction.merchant, 'Andi Wijaya');
+
+      final vaPayment = parser.parse(
+        RawInput(
+          sourceApp: 'BCA',
+          rawText: 'Pembayaran Virtual Account TOKOPEDIA sebesar Rp249.000,00 berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      ) as ParseSuccess;
+      expect(vaPayment.transaction.amount, 249000);
+      expect(vaPayment.transaction.type, TransactionType.expense);
+      expect(vaPayment.transaction.merchant, 'Tokopedia');
+    });
+
+    test('parses BCA incoming transfer / salary', () {
+      final outcome = parser.parse(
+        RawInput(
+          sourceApp: 'BCA',
+          rawText:
+              'BCA: Transfer masuk Rp 8.500.000 dari PT TEKNOLOGI NUSANTARA berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      ) as ParseSuccess;
+      expect(outcome.transaction.amount, 8500000);
+      expect(outcome.transaction.type, TransactionType.income);
+      expect(outcome.transaction.merchant, 'PT Teknologi Nusantara');
+    });
+
+    test('parses blu by BCA Digital QRIS and transfer', () {
+      final qris = parser.parse(
+        RawInput(
+          sourceApp: 'blu',
+          rawText:
+              'blu: Pembayaran QRIS Rp 42.000 di KOPI KENANGAN berhasil dari bluAccount',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(qris.transaction.amount, 42000);
+      expect(qris.transaction.sourceApp, 'blu');
+      expect(qris.transaction.type, TransactionType.expense);
+      expect(qris.transaction.merchant, 'Kopi Kenangan');
+
+      final incoming = parser.parse(
+        RawInput(
+          sourceApp: 'blu by BCA Digital',
+          rawText: 'blu: Uang masuk Rp 500.000 dari REKENING UTAMA berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(incoming.transaction.amount, 500000);
+      expect(incoming.transaction.type, TransactionType.income);
+      expect(incoming.transaction.sourceApp, 'blu');
+    });
+  });
+
+  group('Priority Digital Banks: Bank Jago, SeaBank, Jenius', () {
+    test('parses Bank Jago Kantong payment and incoming transfer', () {
+      final out = parser.parse(
+        RawInput(
+          sourceApp: 'Jago',
+          rawText: 'Jago: Kamu bayar Rp 35.000 ke FORE COFFEE pakai Kantong Jajan.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(out.transaction.amount, 35000);
+      expect(out.transaction.sourceApp, 'Bank Jago');
+      expect(out.transaction.type, TransactionType.expense);
+      expect(out.transaction.merchant, 'Fore Coffee');
+
+      final incoming = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText: 'Jago: Uang masuk Rp 1.000.000 ke Kantong Utama dari ANDI.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(incoming.transaction.amount, 1000000);
+      expect(incoming.transaction.type, TransactionType.income);
+    });
+
+    test('parses SeaBank QRIS and incoming transfer', () {
+      final qris = parser.parse(
+        RawInput(
+          sourceApp: 'SeaBank',
+          rawText: 'SeaBank: Transaksi QRIS sebesar Rp 28.000 di ALFAMART berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(qris.transaction.amount, 28000);
+      expect(qris.transaction.sourceApp, 'SeaBank');
+      expect(qris.transaction.merchant, 'Alfamart');
+
+      final incoming = parser.parse(
+        RawInput(
+          sourceApp: 'SeaBank',
+          rawText: 'SeaBank: Kamu menerima transfer sebesar Rp 300.000 dari BUDI.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(incoming.transaction.amount, 300000);
+      expect(incoming.transaction.type, TransactionType.income);
+    });
+
+    test('parses Jenius m-Card and transfer', () {
+      final card = parser.parse(
+        RawInput(
+          sourceApp: 'Jenius',
+          rawText: 'Jenius: Transaksi Rp 120.000 di NETFLIX berhasil dengan m-Card.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(card.transaction.amount, 120000);
+      expect(card.transaction.sourceApp, 'Jenius');
+      expect(card.transaction.type, TransactionType.expense);
+      expect(card.transaction.merchant.toLowerCase(), contains('netflix'));
+    });
+  });
+
+  group('Priority E-Wallets: GoPay, OVO, DANA, ShopeePay', () {
+    test('parses GoPay payment and Top Up', () {
+      final ride = parser.parse(
+        RawInput(
+          sourceApp: 'GoPay',
+          rawText: 'GoPay: Pembayaran Rp 27.000 ke GoRide - Sudirman berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(ride.transaction.amount, 27000);
+      expect(ride.transaction.type, TransactionType.expense);
+      expect(ride.transaction.merchant, 'GoRide - Sudirman');
+
+      final topUp = parser.parse(
+        RawInput(
+          sourceApp: 'GoPay',
+          rawText: 'GoPay: Top up Rp 200.000 dari BCA berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(topUp.transaction.amount, 200000);
+      expect(topUp.transaction.type, TransactionType.income);
+    });
+
+    test('parses OVO, DANA, and ShopeePay', () {
+      final ovo = parser.parse(
+        RawInput(
+          sourceApp: 'OVO',
+          rawText: 'OVO: Pembayaran sebesar Rp 32.000 di GrabFood berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(ovo.transaction.amount, 32000);
+      expect(ovo.transaction.merchant, 'GrabFood');
+
+      final dana = parser.parse(
+        RawInput(
+          sourceApp: 'DANA',
+          rawText: 'DANA: Pembayaran ke QRIS HOKBEN sebesar Rp 54.000 berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(dana.transaction.amount, 54000);
+      expect(dana.transaction.merchant, 'Hokben');
+
+      final spay = parser.parse(
+        RawInput(
+          sourceApp: 'ShopeePay',
+          rawText: 'ShopeePay: Pembayaran sebesar Rp 89.000 di ShopeeFood berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(spay.transaction.amount, 89000);
+      expect(spay.transaction.merchant, 'ShopeeFood');
+    });
+  });
+
+  group('State Banks & Subscription Emails', () {
+    test('parses Livin Mandiri, BRImo, and international IDR receipt', () {
+      final mandiri = parser.parse(
+        RawInput(
+          sourceApp: 'Mandiri',
+          rawText: "Livin' Mandiri: Pembelian PLN Prepaid Rp 120.000 berhasil.",
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      ) as ParseSuccess;
+      expect(mandiri.transaction.amount, 120000);
+      expect(mandiri.transaction.merchant, 'PLN Prepaid');
+
+      final brimo = parser.parse(
+        RawInput(
+          sourceApp: 'BRImo',
+          rawText: 'BRImo: Pembayaran BRIVA Rp 95.000 ke TELKOMSEL berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      ) as ParseSuccess;
+      expect(brimo.transaction.amount, 95000);
+      expect(brimo.transaction.sourceApp, 'BRI');
+
+      final apple = parser.parse(
+        RawInput(
+          sourceApp: 'Apple',
+          rawText: 'Your receipt from Apple: iCloud+ 200GB — IDR 45,000.00 billed.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      ) as ParseSuccess;
+      expect(apple.transaction.amount, 45000);
+      expect(apple.transaction.type, TransactionType.expense);
+      expect(apple.transaction.merchant, 'iCloud+ 200GB');
+    });
+  });
+
+  group('Negative & Failure Fixtures', () {
+    test('ignores OTP and verification alerts', () {
+      final otpFixtures = [
+        'BCA: Kode OTP Anda adalah 482910. JANGAN BERIKAN kode ini kepada siapapun.',
+        'GoPay: Kode verifikasi login Anda 123456. Berlaku 2 menit.',
+        'DANA: Verification code 991022 for transaction Rp 500.000. Do not share this code.',
+        'Mandiri: PIN transaksi rahasia 551234.',
+      ];
+
+      for (final msg in otpFixtures) {
+        final outcome = parser.parse(
+          RawInput(
+            sourceApp: 'BCA',
+            rawText: msg,
+            timestamp: ts,
+            captureMethod: CaptureMethod.androidNotif,
+          ),
+        );
+        expect(outcome, isA<ParseIgnored>(), reason: 'OTP must be ignored: $msg');
+      }
+    });
+
+    test('ignores promotional pushes and casual chat messages', () {
+      final nonFinancial = [
+        'GoPay: Diskon hingga 50% pakai kode promo NGOPIYU hari ini!',
+        'ShopeePay: Klaim voucher cashback s/d Rp 25.000 yuk belanja sekarang!',
+        'Halo bro, nanti jadi ketemu jam 7 di kantor?',
+        '   ',
+      ];
+
+      for (final msg in nonFinancial) {
+        final outcome = parser.parse(
+          RawInput(
+            sourceApp: 'GoPay',
+            rawText: msg,
+            timestamp: ts,
+            captureMethod: CaptureMethod.androidNotif,
+          ),
+        );
+        expect(outcome, isA<ParseIgnored>(), reason: 'Should ignore: $msg');
+      }
+    });
+
+    test('marks financial message missing amount as ParseFailed', () {
+      final missingAmount = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText:
+              'Jago: Transaksi Kantong Jajan selesai. Cek riwayat aplikasi untuk detail nominal.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      );
+      expect(missingAmount, isA<ParseFailed>());
+      expect((missingAmount as ParseFailed).reason, 'Amount not found');
+
+      final blurryOcr = parser.parse(
+        RawInput(
+          sourceApp: 'Receipt Scan',
+          rawText: 'STRUK PEMBAYARAN QRIS // TOTAL BAYAR: Rp -- (blurry capture)',
+          timestamp: ts,
+          captureMethod: CaptureMethod.ocrShare,
+        ),
+      );
+      expect(blurryOcr, isA<ParseFailed>());
+      expect((blurryOcr as ParseFailed).reason, "Couldn't read amount");
+    });
+  });
+}
