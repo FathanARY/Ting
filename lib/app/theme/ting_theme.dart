@@ -87,6 +87,7 @@ class TingTheme {
       snackBarTheme: SnackBarThemeData(
         backgroundColor: c.surfaceElevated,
         contentTextStyle: TingTypography.body(c.textPrimary),
+        actionTextColor: c.semanticSafe,
         behavior: SnackBarBehavior.floating,
         insetPadding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
         shape: RoundedRectangleBorder(
