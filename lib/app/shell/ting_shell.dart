@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/dashboard/dashboard_screen.dart';
+import '../../features/ingestion/android_notif_bridge.dart';
 import '../../features/raw_logs/raw_logs_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/subscriptions/subscriptions_screen.dart';
@@ -18,8 +19,33 @@ class TingShell extends ConsumerStatefulWidget {
   ConsumerState<TingShell> createState() => _TingShellState();
 }
 
-class _TingShellState extends ConsumerState<TingShell> {
+class _TingShellState extends ConsumerState<TingShell>
+    with WidgetsBindingObserver {
   int _tabIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(androidNotifBridgeProvider).initialize();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.invalidate(androidNotifAccessProvider);
+      ref.read(androidNotifBridgeProvider).drainPendingQueue();
+    }
+  }
 
   void _openRawLogsFailed() {
     Navigator.of(context).push(

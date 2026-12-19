@@ -13,7 +13,10 @@ import '../../core/services/ingestion_pipeline.dart';
 import '../../core/services/sample_data_service.dart';
 import '../../core/utils/idr_formatter.dart';
 import '../categories/categories_rules_screen.dart';
+import '../ingestion/android_notif_bridge.dart';
+import '../ingestion/android_notif_catalog.dart';
 import '../raw_logs/raw_logs_screen.dart';
+import 'notification_capture_screen.dart';
 
 /// Settings & Phase 1 Controls screen matching `ting-settings-clean.png`.
 /// Includes Monthly Budget, Appearance (OLED Dark/Light/System), Categories & Rules,
@@ -28,6 +31,19 @@ class SettingsScreen extends ConsumerWidget {
     final themeMode =
         ref.watch(themeModeConfigProvider).valueOrNull ?? ThemeMode.dark;
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
+    final notifEnabled =
+        ref.watch(androidNotifAccessProvider).valueOrNull ?? false;
+    final allowedPackages = ref.watch(allowedPackagesStreamProvider).valueOrNull ??
+        AndroidNotifCatalog.defaultAllowedPackages;
+    final customApps =
+        ref.watch(customNotifAppsStreamProvider).valueOrNull ?? const [];
+    final activeCuratedCount = AndroidNotifCatalog.curatedApps
+        .where((app) => app.packageIds.any(allowedPackages.contains))
+        .length;
+    final activeCustomCount = customApps
+        .where((app) => allowedPackages.contains(app.packageName))
+        .length;
+    final activeAppsCount = activeCuratedCount + activeCustomCount;
 
     final themeLabel = switch (themeMode) {
       ThemeMode.dark => 'Dark',
@@ -56,21 +72,32 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsRow(
                   icon: LucideIcons.zap,
                   title: 'Notifications',
-                  trailing: _PhaseBadge('Phase 2'),
-                  onTap: () => _showPhaseNote(
-                    context,
-                    'Android Notification Capture arrives in Phase 2. Use "Simulate Capture" below to test the parser pipeline now.',
+                  trailing: _StatusDotLabel(
+                    label: notifEnabled ? 'Active' : 'Setup',
+                    color: notifEnabled ? c.semanticSafe : c.semanticWarning,
                   ),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const NotificationCaptureScreen(),
+                      ),
+                    );
+                  },
                 ),
                 Divider(height: 1, indent: 58, color: c.borderSubtle),
                 _SettingsRow(
                   icon: LucideIcons.layoutGrid,
                   title: 'Allowed Apps',
-                  subtitle: 'BCA, blu, Jago, GoPay +8',
-                  onTap: () => _showPhaseNote(
-                    context,
-                    'App whitelist management connects with the native Android listener in Phase 2.',
-                  ),
+                  subtitle: activeAppsCount == 0
+                      ? 'None selected'
+                      : '$activeAppsCount active',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const NotificationCaptureScreen(),
+                      ),
+                    );
+                  },
                 ),
                 Divider(height: 1, indent: 58, color: c.borderSubtle),
                 _SettingsRow(
@@ -627,6 +654,38 @@ class _SectionLabel extends StatelessWidget {
         style: TingTypography.caption(c.textMuted, weight: FontWeight.w600)
             .copyWith(letterSpacing: 0.8, fontSize: 11),
       ),
+    );
+  }
+}
+
+class _StatusDotLabel extends StatelessWidget {
+  const _StatusDotLabel({
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TingTypography.caption(color, weight: FontWeight.w600),
+        ),
+      ],
     );
   }
 }
