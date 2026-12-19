@@ -13,6 +13,7 @@ import '../../core/utils/idr_formatter.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/ingestion/android_notif_bridge.dart';
 import '../../features/ingestion/email_ingestor.dart';
+import '../../features/ingestion/ios_shortcut_bridge.dart';
 import '../../features/ingestion/share_ocr_ingestor.dart';
 import '../../features/raw_logs/raw_logs_screen.dart';
 import '../../features/settings/settings_screen.dart';
@@ -43,6 +44,7 @@ class _TingShellState extends ConsumerState<TingShell>
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       ref.read(androidNotifBridgeProvider).initialize();
+      ref.read(iosShortcutBridgeProvider).initialize();
       final reminders = ref.read(reminderServiceProvider);
       await reminders.initialize();
       final reminderTime =
@@ -167,6 +169,7 @@ class _TingShellState extends ConsumerState<TingShell>
     if (state == AppLifecycleState.resumed) {
       ref.invalidate(androidNotifAccessProvider);
       ref.read(androidNotifBridgeProvider).drainPendingQueue();
+      ref.read(iosShortcutBridgeProvider).drainPendingInputs();
       ref.read(emailIngestorProvider).syncIfStale();
     }
   }

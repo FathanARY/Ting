@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,7 +20,9 @@ import '../ingestion/android_notif_catalog.dart';
 import '../ingestion/email_ingestor.dart';
 import '../ingestion/email_models.dart';
 import '../raw_logs/raw_logs_screen.dart';
+import 'backup_export_screen.dart';
 import 'email_sync_screen.dart';
+import 'ios_quick_capture_screen.dart';
 import 'notification_capture_screen.dart';
 
 /// Settings & Phase 1 Controls screen matching `ting-settings-clean.png`.
@@ -52,6 +55,9 @@ class SettingsScreen extends ConsumerWidget {
         .where((app) => allowedPackages.contains(app.packageName))
         .length;
     final activeAppsCount = activeCuratedCount + activeCustomCount;
+    final isIos = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
     final themeLabel = switch (themeMode) {
       ThemeMode.dark => 'Dark',
@@ -70,44 +76,46 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 20),
 
-          // CAPTURE section (Phase 2–4 roadmap visibility matching Stitch cleanly)
+          // CAPTURE section — adapts cleanly to Android vs iOS (PRD F6).
           _SectionLabel('CAPTURE'),
           const SizedBox(height: 8),
           TingCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                _SettingsRow(
-                  icon: LucideIcons.zap,
-                  title: 'Notifications',
-                  trailing: _StatusDotLabel(
-                    label: notifEnabled ? 'Active' : 'Setup',
-                    color: notifEnabled ? c.semanticSafe : c.semanticWarning,
+                if (!isIos) ...[
+                  _SettingsRow(
+                    icon: LucideIcons.zap,
+                    title: 'Notifications',
+                    trailing: _StatusDotLabel(
+                      label: notifEnabled ? 'Active' : 'Setup',
+                      color: notifEnabled ? c.semanticSafe : c.semanticWarning,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const NotificationCaptureScreen(),
+                        ),
+                      );
+                    },
                   ),
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const NotificationCaptureScreen(),
-                      ),
-                    );
-                  },
-                ),
-                Divider(height: 1, indent: 58, color: c.borderSubtle),
-                _SettingsRow(
-                  icon: LucideIcons.layoutGrid,
-                  title: 'Allowed Apps',
-                  subtitle: activeAppsCount == 0
-                      ? 'None selected'
-                      : '$activeAppsCount active',
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const NotificationCaptureScreen(),
-                      ),
-                    );
-                  },
-                ),
-                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                  Divider(height: 1, indent: 58, color: c.borderSubtle),
+                  _SettingsRow(
+                    icon: LucideIcons.layoutGrid,
+                    title: 'Allowed Apps',
+                    subtitle: activeAppsCount == 0
+                        ? 'None selected'
+                        : '$activeAppsCount active',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const NotificationCaptureScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  Divider(height: 1, indent: 58, color: c.borderSubtle),
+                ],
                 _SettingsRow(
                   icon: LucideIcons.mail,
                   title: 'Email Sync',
@@ -128,16 +136,24 @@ class SettingsScreen extends ConsumerWidget {
                     );
                   },
                 ),
-                Divider(height: 1, indent: 58, color: c.borderSubtle),
-                _SettingsRow(
-                  icon: LucideIcons.sparkles,
-                  title: 'Shortcuts & Back Tap',
-                  trailing: _PhaseBadge('Phase 4'),
-                  onTap: () => _showPhaseNote(
-                    context,
-                    'iOS Apple Shortcuts & Back Tap capture arrives in Phase 4.',
+                if (!isAndroid) ...[
+                  Divider(height: 1, indent: 58, color: c.borderSubtle),
+                  _SettingsRow(
+                    icon: LucideIcons.sparkles,
+                    title: 'Shortcuts & Back Tap',
+                    trailing: _StatusDotLabel(
+                      label: 'Ready',
+                      color: c.semanticSafe,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const IosQuickCaptureScreen(),
+                        ),
+                      );
+                    },
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -237,11 +253,14 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsRow(
                   icon: LucideIcons.download,
                   title: 'Backup & Export',
-                  trailing: _PhaseBadge('Phase 4'),
-                  onTap: () => _showPhaseNote(
-                    context,
-                    'Local JSON backup & CSV transaction export arrives in Phase 4.',
-                  ),
+                  subtitle: 'Excel & full backup',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const BackupExportScreen(),
+                      ),
+                    );
+                  },
                 ),
                 Divider(height: 1, indent: 58, color: c.borderSubtle),
                 _SettingsRow(
@@ -314,10 +333,6 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
-  }
-
-  void _showPhaseNote(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _pickReminderTime(
@@ -731,28 +746,6 @@ class _StatusDotLabel extends StatelessWidget {
           style: TingTypography.caption(color, weight: FontWeight.w600),
         ),
       ],
-    );
-  }
-}
-
-class _PhaseBadge extends StatelessWidget {
-  const _PhaseBadge(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.tingColors;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: c.surfaceElevated,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: c.borderSubtle),
-      ),
-      child: Text(
-        label,
-        style: TingTypography.caption(c.textMuted).copyWith(fontSize: 11),
-      ),
     );
   }
 }
