@@ -76,6 +76,14 @@ class _TransactionDetailScreenState
     final c = context.tingColors;
     final categories =
         ref.watch(categoriesStreamProvider).valueOrNull ?? const [];
+    final subscriptions =
+        ref.watch(subscriptionsStreamProvider).valueOrNull ?? const [];
+    final linkedSub = widget.transaction.subscriptionId == null
+        ? null
+        : subscriptions.cast<Subscription?>().firstWhere(
+              (s) => s?.id == widget.transaction.subscriptionId,
+              orElse: () => null,
+            );
     final cat = categories.cast<Category?>().firstWhere(
           (item) => item?.id == _categoryId,
           orElse: () => null,
@@ -301,6 +309,28 @@ class _TransactionDetailScreenState
                             ),
                           ),
                         ),
+                        if (linkedSub != null) ...[
+                          Divider(height: 1, color: c.borderSubtle),
+                          _DetailRow(
+                            label: 'Linked Bill',
+                            onTap: () {},
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  LucideIcons.repeat,
+                                  size: 14,
+                                  color: c.semanticSafe,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  linkedSub.name,
+                                  style: TingTypography.body(c.textPrimary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

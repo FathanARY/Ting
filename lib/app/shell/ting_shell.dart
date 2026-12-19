@@ -1,15 +1,23 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../core/database/database_provider.dart';
+import '../../core/models/domain_enums.dart';
 import '../../core/services/background_worker.dart';
 import '../../core/services/reminder_service.dart';
+import '../../core/utils/idr_formatter.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/ingestion/android_notif_bridge.dart';
 import '../../features/ingestion/email_ingestor.dart';
+import '../../features/ingestion/share_ocr_ingestor.dart';
 import '../../features/raw_logs/raw_logs_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/subscriptions/subscriptions_screen.dart';
+import '../../features/transactions/transaction_detail_screen.dart';
 import '../../features/transactions/transactions_screen.dart';
 import '../../features/transactions/widgets/quick_entry_sheet.dart';
 import '../theme/ting_colors.dart';
@@ -26,6 +34,7 @@ class TingShell extends ConsumerStatefulWidget {
 class _TingShellState extends ConsumerState<TingShell>
     with WidgetsBindingObserver {
   int _tabIndex = 0;
+  StreamSubscription<List<SharedMediaFile>>? _shareSub;
 
   @override
   void initState() {
@@ -40,11 +49,115 @@ class _TingShellState extends ConsumerState<TingShell>
           await ref.read(databaseProvider).getConfig('reminder_time') ?? '09:00';
       await BackgroundWorker.scheduleDailyReminders(reminderTime);
       ref.read(emailIngestorProvider).syncIfStale();
+      _initShareSheetListener();
     });
+  }
+
+  void _initShareSheetListener() {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+    try {
+      _shareSub = ReceiveSharingIntent.instance.getMediaStream().listen(
+        _handleSharedMediaBatch,
+        onError: (_) {},
+      );
+      ReceiveSharingIntent.instance.getInitialMedia().then((files) {
+        if (files.isNotEmpty) {
+          _handleSharedMediaBatch(files);
+          ReceiveSharingIntent.instance.reset();
+        }
+      }).catchError((_) {});
+    } catch (_) {
+      // Safe no-op in widget test harnesses without Share Sheet plugin bindings.
+    }
+  }
+
+  Future<void> _handleSharedMediaBatch(List<SharedMediaFile> files) async {
+    if (!mounted || files.isEmpty) return;
+    final ocr = ref.read(shareOcrIngestorProvider);
+    for (final file in files) {
+      final outcome = await ocr.processSharedMedia(file);
+      if (!mounted) return;
+      await _presentShareOutcome(outcome);
+    }
+  }
+
+  Future<void> _presentShareOutcome(ShareOcrOutcome outcome) async {
+    switch (outcome.kind) {
+      case ShareOcrOutcomeKind.saved:
+        final db = ref.read(databaseProvider);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Saved ${outcome.merchant} · ${IdrFormatter.formatSigned(outcome.amount, isExpense: outcome.type == TransactionType.expense)}',
+            ),
+            action: outcome.transactionId == null
+                ? null
+                : SnackBarAction(
+                    label: 'Edit',
+                    onPressed: () async {
+                      final tx =
+                          await db.getTransactionById(outcome.transactionId!);
+                      if (tx != null && mounted) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                TransactionDetailScreen(transaction: tx),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+          ),
+        );
+
+      case ShareOcrOutcomeKind.savedPartial:
+        if (outcome.transactionId != null) {
+          final tx = await ref
+              .read(databaseProvider)
+              .getTransactionById(outcome.transactionId!);
+          if (tx != null && mounted) {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => TransactionDetailScreen(transaction: tx),
+              ),
+            );
+          }
+        }
+
+      case ShareOcrOutcomeKind.duplicate:
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(outcome.message ?? 'Receipt already captured'),
+          ),
+        );
+
+      case ShareOcrOutcomeKind.needsReview:
+        await showQuickEntrySheet(
+          context: context,
+          initialAmount: outcome.amount,
+          initialMerchant: outcome.merchant,
+          initialSource: outcome.sourceApp,
+          initialNote: outcome.rawText.replaceAll('\n', ' ').trim(),
+          fromRawLogId: outcome.rawLogId,
+        );
+
+      case ShareOcrOutcomeKind.ignored:
+      case ShareOcrOutcomeKind.empty:
+        if (outcome.message != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(outcome.message!)),
+          );
+        }
+    }
   }
 
   @override
   void dispose() {
+    _shareSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

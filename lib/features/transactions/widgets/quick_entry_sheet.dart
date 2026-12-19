@@ -15,6 +15,9 @@ import '../../../core/database/ting_database.dart';
 import '../../../core/models/domain_enums.dart';
 import '../../../core/models/raw_input.dart';
 import '../../../core/parser/auto_categorizer.dart';
+import '../../../core/utils/idr_formatter.dart';
+import '../../ingestion/share_ocr_ingestor.dart';
+import '../transaction_detail_screen.dart';
 
 /// Manual Quick Entry Bottom Sheet matching `ting-quick-entry-clean.png`.
 /// Features a custom IDR `000` numeric keypad and live auto-category matching.
@@ -81,6 +84,8 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   bool _manualCategoryChosen = false;
   bool _showNoteField = false;
   bool _saving = false;
+  bool _scanning = false;
+  String? _rawLogId;
 
   @override
   void initState() {
@@ -93,6 +98,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
     _sourceApp = widget.initialSource;
     _timestamp = widget.initialTimestamp ?? DateTime.now();
     _showNoteField = widget.initialNote.isNotEmpty;
+    _rawLogId = widget.fromRawLogId;
     _categoryId = _type == TransactionType.income
         ? DefaultCategoryIds.income
         : DefaultCategoryIds.foodDrink;
@@ -204,18 +210,12 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
             ),
             const SizedBox(height: 14),
 
-            // Scan Receipt top pill (clean copy per Stitch — Phase 3 OCR hook).
+            // Scan Receipt top pill (Phase 3 on-device ML Kit OCR).
             TingCard(
               radius: 14,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               backgroundColor: c.surfaceElevated,
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Receipt scanning arrives in Phase 3'),
-                  ),
-                );
-              },
+              onTap: _scanning ? null : () => _startReceiptScan(rules),
               child: Row(
                 children: [
                   Icon(
@@ -226,7 +226,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Scan Receipt',
+                      _scanning ? 'Scanning receipt...' : 'Scan Receipt',
                       style: TingTypography.body(
                         c.textPrimary,
                         weight: FontWeight.w600,
@@ -630,9 +630,9 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
           updatedAt: nowMs,
         ),
       );
-      if (widget.fromRawLogId != null) {
+      if (_rawLogId != null) {
         await db.updateRawLog(
-          widget.fromRawLogId!,
+          _rawLogId!,
           RawLogsCompanion(
             status: Value(RawLogStatus.parsed.dbValue),
             transactionId: Value(txId),
@@ -643,6 +643,184 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
     });
 
     if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _startReceiptScan(
+    List<CategoryRule> rules,
+  ) async {
+    FocusScope.of(context).unfocus();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.tingColors;
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Scan Receipt',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
+                ),
+                const SizedBox(height: 12),
+                TingCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: Icon(
+                          LucideIcons.camera,
+                          size: 18,
+                          color: c.textPrimary,
+                        ),
+                        title: Text(
+                          'Take Photo',
+                          style: TingTypography.body(c.textPrimary),
+                        ),
+                        trailing: Icon(
+                          LucideIcons.chevronRight,
+                          size: 16,
+                          color: c.textMuted,
+                        ),
+                        onTap: () => Navigator.of(ctx).pop('camera'),
+                      ),
+                      Divider(height: 1, color: c.borderSubtle),
+                      ListTile(
+                        leading: Icon(
+                          LucideIcons.image,
+                          size: 18,
+                          color: c.textPrimary,
+                        ),
+                        title: Text(
+                          'Choose from Gallery',
+                          style: TingTypography.body(c.textPrimary),
+                        ),
+                        trailing: Icon(
+                          LucideIcons.chevronRight,
+                          size: 16,
+                          color: c.textMuted,
+                        ),
+                        onTap: () => Navigator.of(ctx).pop('gallery'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (choice == null || !mounted) return;
+    final ocr = ref.read(shareOcrIngestorProvider);
+    final path = choice == 'camera'
+        ? await ocr.capturePhotoFromCamera()
+        : await ocr.pickImageFromGallery();
+    if (path == null || path.isEmpty || !mounted) return;
+
+    setState(() => _scanning = true);
+    try {
+      final outcome = await ocr.processImageFile(path);
+      if (!mounted) return;
+
+      switch (outcome.kind) {
+        case ShareOcrOutcomeKind.saved:
+          final nav = Navigator.of(context);
+          final messenger = ScaffoldMessenger.of(context);
+          final db = ref.read(databaseProvider);
+          nav.pop(true);
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                'Saved ${outcome.merchant} · ${IdrFormatter.formatSigned(outcome.amount, isExpense: outcome.type == TransactionType.expense)}',
+              ),
+              action: outcome.transactionId == null
+                  ? null
+                  : SnackBarAction(
+                      label: 'Edit',
+                      onPressed: () async {
+                        final tx = await db
+                            .getTransactionById(outcome.transactionId!);
+                        if (tx != null && nav.mounted) {
+                          nav.push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  TransactionDetailScreen(transaction: tx),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+            ),
+          );
+
+        case ShareOcrOutcomeKind.savedPartial:
+          final nav = Navigator.of(context);
+          final db = ref.read(databaseProvider);
+          nav.pop(true);
+          if (outcome.transactionId != null) {
+            final tx = await db.getTransactionById(outcome.transactionId!);
+            if (tx != null && nav.mounted) {
+              nav.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => TransactionDetailScreen(transaction: tx),
+                ),
+              );
+            }
+          }
+
+        case ShareOcrOutcomeKind.duplicate:
+          Navigator.of(context).pop(true);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(outcome.message ?? 'Receipt already captured'),
+            ),
+          );
+
+        case ShareOcrOutcomeKind.needsReview:
+          // Pre-fill this Quick Entry sheet so user completes partial OCR cleanly.
+          setState(() {
+            if (outcome.amount > 0) {
+              _amountDigits = outcome.amount.toString();
+            }
+            if (outcome.merchant.isNotEmpty) {
+              _merchantCtrl.text = outcome.merchant;
+              _onMerchantChanged(outcome.merchant, rules);
+            }
+            if (outcome.sourceApp.isNotEmpty) {
+              _sourceApp = outcome.sourceApp;
+            }
+            if (outcome.rawText.isNotEmpty) {
+              _noteCtrl.text = outcome.rawText.replaceAll('\n', ' ').trim();
+              _showNoteField = true;
+            }
+            _rawLogId = outcome.rawLogId;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                outcome.message ?? 'Could not parse full receipt — review below',
+              ),
+            ),
+          );
+
+        case ShareOcrOutcomeKind.ignored:
+        case ShareOcrOutcomeKind.empty:
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(outcome.message ?? 'No receipt transaction detected'),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
   }
 }
 
