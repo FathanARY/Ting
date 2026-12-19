@@ -1,0 +1,741 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme/ting_colors.dart';
+import '../../app/theme/ting_typography.dart';
+import '../../app/widgets/ting_primitives.dart';
+import '../../core/database/database_provider.dart';
+import '../../core/database/default_seeds.dart';
+import '../../core/models/domain_enums.dart';
+import '../../core/models/raw_input.dart';
+import '../../core/services/ingestion_pipeline.dart';
+import '../../core/services/sample_data_service.dart';
+import '../../core/utils/idr_formatter.dart';
+import '../categories/categories_rules_screen.dart';
+import '../raw_logs/raw_logs_screen.dart';
+
+/// Settings & Phase 1 Controls screen matching `ting-settings-clean.png`.
+/// Includes Monthly Budget, Appearance (OLED Dark/Light/System), Categories & Rules,
+/// Raw Logs, Capture Simulator, and Sample Data controls.
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.tingColors;
+    final budget = ref.watch(monthlyBudgetIdrProvider).valueOrNull ?? 0;
+    final themeMode =
+        ref.watch(themeModeConfigProvider).valueOrNull ?? ThemeMode.dark;
+    final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
+
+    final themeLabel = switch (themeMode) {
+      ThemeMode.dark => 'OLED Dark',
+      ThemeMode.light => 'Light',
+      ThemeMode.system => 'System',
+    };
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 112),
+        children: [
+          Text(
+            'Settings',
+            style: TingTypography.screenTitle(c.textPrimary),
+          ),
+          const SizedBox(height: 20),
+
+          // CAPTURE section (Phase 2–4 roadmap visibility matching Stitch cleanly)
+          _SectionLabel('CAPTURE'),
+          const SizedBox(height: 8),
+          TingCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _SettingsRow(
+                  icon: LucideIcons.zap,
+                  title: 'Notifications',
+                  trailing: _PhaseBadge('Phase 2'),
+                  onTap: () => _showPhaseNote(
+                    context,
+                    'Android Notification Capture arrives in Phase 2. Use "Simulate Capture" below to test the parser pipeline now.',
+                  ),
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.layoutGrid,
+                  title: 'Allowed Apps',
+                  subtitle: 'BCA, blu, Jago, GoPay +8',
+                  onTap: () => _showPhaseNote(
+                    context,
+                    'App whitelist management connects with the native Android listener in Phase 2.',
+                  ),
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.mail,
+                  title: 'Email Sync',
+                  subtitle: 'Gmail & IMAP',
+                  trailing: _PhaseBadge('Phase 3'),
+                  onTap: () => _showPhaseNote(
+                    context,
+                    'Automatic Gmail & IMAP sync arrives in Phase 3.',
+                  ),
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.sparkles,
+                  title: 'Shortcuts & Back Tap',
+                  trailing: _PhaseBadge('Phase 4'),
+                  onTap: () => _showPhaseNote(
+                    context,
+                    'iOS Apple Shortcuts & Back Tap capture arrives in Phase 4.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          // BUDGET & REMINDERS section
+          _SectionLabel('BUDGET & REMINDERS'),
+          const SizedBox(height: 8),
+          TingCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _SettingsRow(
+                  icon: LucideIcons.target,
+                  title: 'Monthly Budget',
+                  trailing: Text(
+                    budget > 0 ? IdrFormatter.format(budget) : 'Not set',
+                    style: TingTypography.body(
+                      budget > 0 ? c.textPrimary : c.textMuted,
+                      weight: FontWeight.w600,
+                    ).copyWith(fontFeatures: TingTypography.tabularNums),
+                  ),
+                  onTap: () => _editBudget(context, ref, budget),
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.bell,
+                  title: 'Bill Reminders',
+                  subtitle: '3 days before',
+                  trailing: Text(
+                    '09:00',
+                    style: TingTypography.body(c.textMuted).copyWith(
+                      fontFeatures: TingTypography.tabularNums,
+                    ),
+                  ),
+                  onTap: () => _showPhaseNote(
+                    context,
+                    'Automated daily subscription reminders activate in Phase 3.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          // DATA section
+          _SectionLabel('DATA'),
+          const SizedBox(height: 8),
+          TingCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _SettingsRow(
+                  icon: LucideIcons.layers,
+                  title: 'Categories & Rules',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const CategoriesRulesScreen(),
+                      ),
+                    );
+                  },
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.terminal,
+                  title: 'Raw Logs',
+                  trailing: failedCount > 0
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.semanticDangerSurface,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '$failedCount',
+                            style: TingTypography.caption(
+                              c.semanticDanger,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      : null,
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RawLogsScreen(
+                          initialFilter: failedCount > 0
+                              ? RawLogsFilter.failed
+                              : RawLogsFilter.all,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.download,
+                  title: 'Backup & Export',
+                  trailing: _PhaseBadge('Phase 4'),
+                  onTap: () => _showPhaseNote(
+                    context,
+                    'Local JSON backup & CSV transaction export arrives in Phase 4.',
+                  ),
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.moon,
+                  title: 'Appearance',
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.surfaceElevated,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: c.borderSubtle),
+                    ),
+                    child: Text(
+                      themeLabel,
+                      style: TingTypography.caption(c.textPrimary),
+                    ),
+                  ),
+                  onTap: () => _pickThemeMode(context, ref, themeMode),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          // TEST & SIMULATOR section (Phase 1 verification tools per Q4)
+          _SectionLabel('SIMULATOR & SAMPLE DATA'),
+          const SizedBox(height: 8),
+          TingCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _SettingsRow(
+                  icon: LucideIcons.flaskConical,
+                  title: 'Simulate Capture',
+                  subtitle: 'Test bank, e-wallet, or OTP parsing',
+                  onTap: () => _openSimulateCaptureSheet(context, ref),
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.sparkles,
+                  title: 'Load Sample Data',
+                  subtitle: 'Populate realistic Indonesian ledger',
+                  onTap: () async {
+                    await ref.read(sampleDataServiceProvider).loadSampleData();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Sample transactions & logs loaded'),
+                        ),
+                      );
+                    }
+                  },
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.trash2,
+                  iconColor: c.semanticDanger,
+                  title: 'Clear All Transactions',
+                  titleColor: c.semanticDanger,
+                  subtitle: 'Keeps categories & keyword rules',
+                  showChevron: false,
+                  onTap: () => _confirmClearData(context, ref),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPhaseNote(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _editBudget(
+    BuildContext context,
+    WidgetRef ref,
+    int currentBudget,
+  ) async {
+    final ctrl = TextEditingController(
+      text: currentBudget > 0 ? currentBudget.toString() : '',
+    );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final c = ctx.tingColors;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            0,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const TingSheetHandle(),
+              Text(
+                'Monthly Budget',
+                style: TingTypography.screenTitle(c.textPrimary)
+                    .copyWith(fontSize: 18),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Whole Rupiah cap per month (0 to disable).',
+                style: TingTypography.caption(c.textMuted),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                style: TingTypography.sectionTitle(c.textPrimary).copyWith(
+                  fontFeatures: TingTypography.tabularNums,
+                ),
+                decoration: InputDecoration(
+                  prefixText: 'Rp ',
+                  prefixStyle: TingTypography.sectionTitle(c.textMuted),
+                  hintText: '6000000',
+                ),
+              ),
+              const SizedBox(height: 16),
+              TingPrimaryButton(
+                label: 'Save Budget',
+                onPressed: () async {
+                  final digits = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+                  final parsed = int.tryParse(digits) ?? 0;
+                  await ref
+                      .read(databaseProvider)
+                      .setConfig(AppConfigKeys.monthlyBudgetIdr, '$parsed');
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    ctrl.dispose();
+  }
+
+  Future<void> _pickThemeMode(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeMode current,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.tingColors;
+        final options = [
+          (mode: ThemeMode.dark, value: 'dark', label: 'OLED Dark'),
+          (mode: ThemeMode.light, value: 'light', label: 'Light'),
+          (mode: ThemeMode.system, value: 'system', label: 'System Default'),
+        ];
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Appearance',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
+                ),
+                const SizedBox(height: 12),
+                for (final opt in options)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      opt.label,
+                      style: TingTypography.body(c.textPrimary),
+                    ),
+                    trailing: opt.mode == current
+                        ? Icon(LucideIcons.check, size: 18, color: c.primary)
+                        : null,
+                    onTap: () async {
+                      await ref
+                          .read(databaseProvider)
+                          .setConfig(AppConfigKeys.themeMode, opt.value);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openSimulateCaptureSheet(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final presets = [
+      (
+        label: 'myBCA QRIS',
+        source: 'BCA',
+        method: CaptureMethod.androidNotif,
+        text:
+            'myBCA: Pembayaran QRIS sebesar Rp 42.000 di KOPI KENANGAN berhasil.',
+      ),
+      (
+        label: 'blu Digital',
+        source: 'blu',
+        method: CaptureMethod.androidNotif,
+        text:
+            'blu: Pembayaran QRIS Rp 65.000 di STARBUCKS GRAND INDONESIA berhasil dari bluAccount.',
+      ),
+      (
+        label: 'Bank Jago',
+        source: 'Bank Jago',
+        method: CaptureMethod.androidNotif,
+        text:
+            'Jago: Kamu bayar Rp 35.000 ke FORE COFFEE pakai Kantong Jajan.',
+      ),
+      (
+        label: 'GoPay Ride',
+        source: 'GoPay',
+        method: CaptureMethod.androidNotif,
+        text: 'GoPay: Pembayaran Rp 29.000 ke GoRide - Senayan berhasil.',
+      ),
+      (
+        label: 'OTP (Ignored)',
+        source: 'BCA',
+        method: CaptureMethod.androidNotif,
+        text: 'BCA: Kode OTP Anda 482910. JANGAN BERIKAN kepada siapapun.',
+      ),
+      (
+        label: 'No Amount (Failed)',
+        source: 'Bank Jago',
+        method: CaptureMethod.androidNotif,
+        text:
+            'Jago: Transaksi Kantong Jajan selesai. Cek aplikasi untuk detail.',
+      ),
+    ];
+
+    final textCtrl = TextEditingController(text: presets.first.text);
+    var source = presets.first.source;
+    var method = presets.first.method;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final c = ctx.tingColors;
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                0,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const TingSheetHandle(),
+                  Text(
+                    'Simulate Capture',
+                    style: TingTypography.screenTitle(c.textPrimary)
+                        .copyWith(fontSize: 18),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Runs a raw notification or email through Ting\'s parser, deduplicator, and auto-categorizer.',
+                    style: TingTypography.caption(c.textMuted),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: presets.map((p) {
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          setModalState(() {
+                            source = p.source;
+                            method = p.method;
+                            textCtrl.text = p.text;
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.surfaceElevated,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: c.borderSubtle),
+                          ),
+                          child: Text(
+                            p.label,
+                            style: TingTypography.caption(c.textPrimary),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: textCtrl,
+                    maxLines: 3,
+                    style: TingTypography.monoLog(c.textPrimary),
+                    decoration: const InputDecoration(
+                      hintText: 'Paste Indonesian bank notification text...',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TingPrimaryButton(
+                    label: 'Run Through Pipeline',
+                    onPressed: () async {
+                      final rawText = textCtrl.text.trim();
+                      if (rawText.isEmpty) return;
+                      final res =
+                          await ref.read(ingestionPipelineProvider).ingest(
+                                RawInput(
+                                  sourceApp: source,
+                                  rawText: rawText,
+                                  timestamp: DateTime.now(),
+                                  captureMethod: method,
+                                ),
+                              );
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      if (context.mounted) {
+                        final msg = switch (res.status) {
+                          RawLogStatus.parsed =>
+                            'Parsed & saved to Transactions',
+                          RawLogStatus.duplicate => res.wasTier2Merged
+                              ? 'Duplicate detected & merged (within ±5 min)'
+                              : 'Exact duplicate skipped',
+                          RawLogStatus.ignored =>
+                            'Ignored (${res.errorReason ?? 'non-financial'})',
+                          _ =>
+                            'Failed (${res.errorReason ?? 'logged in Raw Logs'})',
+                        };
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(msg)),
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    textCtrl.dispose();
+  }
+
+  Future<void> _confirmClearData(BuildContext context, WidgetRef ref) async {
+    final c = context.tingColors;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: c.borderSubtle),
+        ),
+        title: Text(
+          'Clear all transactions?',
+          style: TingTypography.sectionTitle(c.textPrimary),
+        ),
+        content: Text(
+          'Removes all transactions and raw logs. Your categories and keyword rules stay intact.',
+          style: TingTypography.body(c.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: TingTypography.body(c.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Clear',
+              style: TingTypography.body(
+                c.semanticDanger,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await ref.read(sampleDataServiceProvider).clearAllData();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Transactions & raw logs cleared')),
+        );
+      }
+    }
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Text(
+        text,
+        style: TingTypography.caption(c.textMuted, weight: FontWeight.w600)
+            .copyWith(letterSpacing: 0.8, fontSize: 11),
+      ),
+    );
+  }
+}
+
+class _PhaseBadge extends StatelessWidget {
+  const _PhaseBadge(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: c.surfaceElevated,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: c.borderSubtle),
+      ),
+      child: Text(
+        label,
+        style: TingTypography.caption(c.textMuted).copyWith(fontSize: 11),
+      ),
+    );
+  }
+}
+
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.iconColor,
+    this.titleColor,
+    this.showChevron = true,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final Color? iconColor;
+  final Color? titleColor;
+  final bool showChevron;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: c.surfaceElevated,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                icon,
+                size: 17,
+                color: iconColor ?? c.textPrimary,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TingTypography.body(
+                      titleColor ?? c.textPrimary,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TingTypography.caption(c.textMuted),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (trailing != null) ...[
+              const SizedBox(width: 8),
+              trailing!,
+            ],
+            if (showChevron) ...[
+              const SizedBox(width: 6),
+              Icon(
+                LucideIcons.chevronRight,
+                size: 16,
+                color: c.textMuted,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

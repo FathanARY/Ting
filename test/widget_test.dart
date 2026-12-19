@@ -1,7 +1,12 @@
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ting/app/app.dart';
+import 'package:ting/core/database/database_provider.dart';
+import 'package:ting/core/database/ting_database.dart';
 import 'package:ting/core/utils/idr_formatter.dart';
-import 'package:ting/main.dart';
 
 void main() {
   test('IdrFormatter formats whole-integer IDR without decimals', () {
@@ -18,8 +23,69 @@ void main() {
     expect(IdrFormatter.formatCompactAxis(1200000), '1,2 jt');
   });
 
-  testWidgets('Ting bootstrap renders cleanly', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: TingBootstrapApp()));
-    expect(find.text('Ting'), findsOneWidget);
-  });
+  testWidgets(
+    'TingApp renders clean empty Dashboard, adds transaction via Quick Entry, and updates totals',
+    (tester) async {
+      final db = TingDatabase(
+        DatabaseConnection(
+          NativeDatabase.memory(),
+          closeStreamsSynchronously: true,
+        ),
+      );
+      addTearDown(db.close);
+
+      // Use realistic 390x844 mobile viewport matching docs/DESIGN.md.
+      tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(db)],
+          child: const TingApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Clean first-launch empty state
+      expect(find.text('Total Spent'), findsOneWidget);
+      expect(find.text('No spending yet this month'), findsOneWidget);
+
+      // Open Quick Entry via center + dock button
+      await tester.tap(find.bySemanticsLabel('New transaction'));
+      await tester.pumpAndSettle();
+      expect(find.text('New Transaction'), findsOneWidget);
+
+      // Enter 45.000 via custom IDR keypad (4, 5, 000)
+      await tester.tap(find.text('4'));
+      await tester.tap(find.text('5'));
+      await tester.tap(find.text('000'));
+      await tester.pump();
+      expect(find.text('45.000'), findsOneWidget);
+
+      // Type merchant -> live Auto-matched Food & Drink
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Fore Coffee',
+      );
+      await tester.pump();
+      expect(find.text('Auto-matched'), findsOneWidget);
+
+      // Save transaction
+      await tester.tap(find.text('Save Transaction'));
+      await tester.pumpAndSettle();
+
+      // Dashboard hero total now reflects 45.000 and charts appear
+      expect(find.text('45.000'), findsWidgets);
+      expect(find.text('Daily Spending'), findsOneWidget);
+      expect(find.text('Spending by Category'), findsOneWidget);
+
+      // Navigate to Transactions tab and confirm Fore Coffee appears
+      await tester.tap(find.bySemanticsLabel('Transactions'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fore Coffee'), findsOneWidget);
+      expect(find.text('-Rp 45.000'), findsWidgets);
+    },
+  );
 }
