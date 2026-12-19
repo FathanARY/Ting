@@ -1,0 +1,705 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme/ting_colors.dart';
+import '../../app/theme/ting_typography.dart';
+import '../../app/widgets/capture_method_icon.dart';
+import '../../app/widgets/ting_primitives.dart';
+import '../../core/database/database_provider.dart';
+import '../../core/database/ting_database.dart';
+import '../../core/models/domain_enums.dart';
+
+/// Transaction Detail & Edit screen strictly matching `ting-tx-detail-clean.png`.
+/// Zero technical jargon (no SHA-256 hash labels or status chips).
+class TransactionDetailScreen extends ConsumerStatefulWidget {
+  const TransactionDetailScreen({
+    super.key,
+    required this.transaction,
+  });
+
+  final Transaction transaction;
+
+  @override
+  ConsumerState<TransactionDetailScreen> createState() =>
+      _TransactionDetailScreenState();
+}
+
+class _TransactionDetailScreenState
+    extends ConsumerState<TransactionDetailScreen> {
+  late int _amount;
+  late TransactionType _type;
+  late TextEditingController _merchantCtrl;
+  late TextEditingController _noteCtrl;
+  late String? _categoryId;
+  late String _sourceApp;
+  late DateTime _timestamp;
+  RawLog? _originalLog;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _amount = widget.transaction.amount;
+    _type = TransactionType.fromDb(widget.transaction.type);
+    _merchantCtrl = TextEditingController(text: widget.transaction.merchant);
+    _noteCtrl = TextEditingController(text: widget.transaction.note ?? '');
+    _categoryId = widget.transaction.categoryId;
+    _sourceApp = widget.transaction.sourceApp;
+    _timestamp = DateTime.fromMillisecondsSinceEpoch(
+      widget.transaction.timestamp,
+      isUtc: true,
+    ).toLocal();
+    _loadOriginalLog();
+  }
+
+  Future<void> _loadOriginalLog() async {
+    final log = await ref
+        .read(databaseProvider)
+        .findRawLogForTransaction(widget.transaction.id);
+    if (mounted && log != null) {
+      setState(() => _originalLog = log);
+    }
+  }
+
+  @override
+  void dispose() {
+    _merchantCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    final categories =
+        ref.watch(categoriesStreamProvider).valueOrNull ?? const [];
+    final cat = categories.cast<Category?>().firstWhere(
+          (item) => item?.id == _categoryId,
+          orElse: () => null,
+        );
+    final captureMethod = CaptureMethod.fromDb(widget.transaction.captureMethod);
+    final microIcon = captureMethodMicroIcon(captureMethod);
+    final isExpense = _type == TransactionType.expense;
+
+    return Scaffold(
+      backgroundColor: c.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Top Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+              child: Row(
+                children: [
+                  TingCircleIconButton(
+                    icon: LucideIcons.chevronLeft,
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Transaction',
+                      textAlign: TextAlign.center,
+                      style: TingTypography.sectionTitle(c.textPrimary)
+                          .copyWith(fontSize: 16),
+                    ),
+                  ),
+                  TingCircleIconButton(
+                    icon: LucideIcons.trash2,
+                    iconColor: c.semanticDanger,
+                    onTap: _confirmDelete,
+                  ),
+                ],
+              ),
+            ),
+
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+                children: [
+                  // Centered Hero
+                  Center(
+                    child: Column(
+                      children: [
+                        CategorySquircle(
+                          iconKey: cat?.icon ?? 'tag',
+                          colorHex: cat?.colorHex ?? '#94A3B8',
+                          size: 56,
+                          iconSize: 26,
+                          radius: 16,
+                          onTap: () => _pickCategory(categories),
+                        ),
+                        const SizedBox(height: 14),
+                        GestureDetector(
+                          onTap: _editMerchantDialog,
+                          child: Text(
+                            _merchantCtrl.text.trim().isEmpty
+                                ? 'Untitled'
+                                : _merchantCtrl.text.trim(),
+                            textAlign: TextAlign.center,
+                            style: TingTypography.screenTitle(c.textPrimary),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        GestureDetector(
+                          onTap: _editAmountDialog,
+                          child: IdrHeroAmount(
+                            amount: _amount,
+                            prefixText: isExpense ? '-Rp' : '+Rp',
+                            prefixColor:
+                                isExpense ? c.textMuted : c.semanticSafe,
+                            amountColor:
+                                isExpense ? c.textPrimary : c.semanticSafe,
+                            fontSize: 34,
+                            prefixFontSize: 20,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (microIcon != null) ...[
+                              Icon(microIcon, size: 13, color: c.textMuted),
+                              const SizedBox(width: 5),
+                            ],
+                            Text(
+                              captureMethodDisplaySubtitle(
+                                _sourceApp,
+                                captureMethod,
+                              ),
+                              style: TingTypography.caption(c.textMuted),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
+                  // Grouped Editable Fields Card
+                  TingCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        _DetailRow(
+                          label: 'Type',
+                          onTap: () => setState(() {
+                            _type = isExpense
+                                ? TransactionType.income
+                                : TransactionType.expense;
+                          }),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.surfaceElevated,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: Text(
+                              isExpense ? 'Expense' : 'Income',
+                              style: TingTypography.caption(
+                                isExpense ? c.textPrimary : c.semanticSafe,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Divider(height: 1, color: c.borderSubtle),
+                        _DetailRow(
+                          label: 'Category',
+                          onTap: () => _pickCategory(categories),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CategorySquircle(
+                                iconKey: cat?.icon ?? 'tag',
+                                colorHex: cat?.colorHex ?? '#94A3B8',
+                                size: 24,
+                                iconSize: 13,
+                                radius: 7,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                cat?.name ?? 'Uncategorized',
+                                style: TingTypography.body(c.textPrimary),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                LucideIcons.chevronRight,
+                                size: 15,
+                                color: c.textMuted,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 1, color: c.borderSubtle),
+                        _DetailRow(
+                          label: 'Source',
+                          onTap: _pickSource,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _sourceApp,
+                                style: TingTypography.body(c.textPrimary),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                LucideIcons.chevronRight,
+                                size: 15,
+                                color: c.textMuted,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 1, color: c.borderSubtle),
+                        _DetailRow(
+                          label: 'Date & Time',
+                          onTap: _pickDateTime,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                DateFormat('d MMM yyyy · HH:mm')
+                                    .format(_timestamp),
+                                style: TingTypography.body(c.textPrimary)
+                                    .copyWith(
+                                  fontFeatures: TingTypography.tabularNums,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                LucideIcons.chevronRight,
+                                size: 15,
+                                color: c.textMuted,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 1, color: c.borderSubtle),
+                        _DetailRow(
+                          label: 'Note',
+                          onTap: _editNoteDialog,
+                          trailing: Flexible(
+                            child: Text(
+                              _noteCtrl.text.trim().isEmpty
+                                  ? 'Add a note'
+                                  : _noteCtrl.text.trim(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.right,
+                              style: TingTypography.body(
+                                _noteCtrl.text.trim().isEmpty
+                                    ? c.textMuted
+                                    : c.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Original Message card (only when captured from an automated RawLog)
+                  if (_originalLog != null) ...[
+                    const SizedBox(height: 16),
+                    TingCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Original Message',
+                            style: TingTypography.caption(c.textSecondary)
+                                .copyWith(fontSize: 13),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: c.background,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: SelectableText(
+                              _originalLog!.rawText,
+                              style: TingTypography.monoLog(c.textSecondary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            // Save Changes CTA
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+              child: TingPrimaryButton(
+                label: _saving ? 'Saving...' : 'Save Changes',
+                enabled: !_saving && _amount > 0,
+                onPressed: _saveChanges,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editMerchantDialog() async {
+    final ctrl = TextEditingController(text: _merchantCtrl.text);
+    final updated = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _SingleFieldSheet(
+        title: 'Merchant',
+        controller: ctrl,
+        hintText: 'Merchant name',
+      ),
+    );
+    ctrl.dispose();
+    if (updated != null && updated.trim().isNotEmpty && mounted) {
+      setState(() => _merchantCtrl.text = updated.trim());
+    }
+  }
+
+  Future<void> _editAmountDialog() async {
+    final ctrl = TextEditingController(text: _amount.toString());
+    final updated = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _SingleFieldSheet(
+        title: 'Amount (IDR)',
+        controller: ctrl,
+        hintText: '50000',
+        keyboardType: TextInputType.number,
+        prefixText: 'Rp ',
+      ),
+    );
+    ctrl.dispose();
+    if (updated != null && mounted) {
+      final parsed = int.tryParse(updated.replaceAll(RegExp(r'[^0-9]'), ''));
+      if (parsed != null && parsed > 0) {
+        setState(() => _amount = parsed);
+      }
+    }
+  }
+
+  Future<void> _editNoteDialog() async {
+    final ctrl = TextEditingController(text: _noteCtrl.text);
+    final updated = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _SingleFieldSheet(
+        title: 'Note',
+        controller: ctrl,
+        hintText: 'Optional note',
+      ),
+    );
+    ctrl.dispose();
+    if (updated != null && mounted) {
+      setState(() => _noteCtrl.text = updated.trim());
+    }
+  }
+
+  Future<void> _pickCategory(List<Category> categories) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.tingColors;
+        return SafeArea(
+          top: false,
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            children: [
+              const TingSheetHandle(),
+              Text(
+                'Category',
+                style: TingTypography.screenTitle(c.textPrimary)
+                    .copyWith(fontSize: 18),
+              ),
+              const SizedBox(height: 12),
+              for (final cat in categories)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CategorySquircle(
+                    iconKey: cat.icon,
+                    colorHex: cat.colorHex,
+                    size: 36,
+                    iconSize: 18,
+                  ),
+                  title: Text(
+                    cat.name,
+                    style: TingTypography.body(c.textPrimary),
+                  ),
+                  trailing: cat.id == _categoryId
+                      ? Icon(LucideIcons.check, size: 18, color: c.primary)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop(cat.id),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() => _categoryId = picked);
+    }
+  }
+
+  Future<void> _pickSource() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.tingColors;
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Source',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: kIndonesianSources.map((src) {
+                    final active = src == _sourceApp;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => Navigator.of(ctx).pop(src),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active ? c.primary : c.surfaceElevated,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: active ? c.primary : c.borderSubtle,
+                          ),
+                        ),
+                        child: Text(
+                          src,
+                          style: TingTypography.caption(
+                            active ? c.onPrimary : c.textPrimary,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() => _sourceApp = picked);
+    }
+  }
+
+  Future<void> _pickDateTime() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _timestamp,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_timestamp),
+    );
+    if (!mounted) return;
+    setState(() {
+      _timestamp = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time?.hour ?? _timestamp.hour,
+        time?.minute ?? _timestamp.minute,
+      );
+    });
+  }
+
+  Future<void> _saveChanges() async {
+    setState(() => _saving = true);
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final note = _noteCtrl.text.trim();
+    await ref.read(databaseProvider).updateTransactionFields(
+          widget.transaction.id,
+          TransactionsCompanion(
+            amount: Value(_amount),
+            type: Value(_type.dbValue),
+            merchant: Value(
+              _merchantCtrl.text.trim().isEmpty
+                  ? widget.transaction.merchant
+                  : _merchantCtrl.text.trim(),
+            ),
+            note: Value(note.isEmpty ? null : note),
+            categoryId: Value(_categoryId),
+            sourceApp: Value(_sourceApp),
+            timestamp: Value(_timestamp.toUtc().millisecondsSinceEpoch),
+            updatedAt: Value(nowMs),
+          ),
+        );
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _confirmDelete() async {
+    final c = context.tingColors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: c.borderSubtle),
+        ),
+        title: Text(
+          'Delete transaction?',
+          style: TingTypography.sectionTitle(c.textPrimary),
+        ),
+        content: Text(
+          'This removes ${widget.transaction.merchant} from your ledger.',
+          style: TingTypography.body(c.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: TingTypography.body(c.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Delete',
+              style: TingTypography.body(
+                c.semanticDanger,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await ref
+          .read(databaseProvider)
+          .deleteTransactionById(widget.transaction.id);
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({
+    required this.label,
+    required this.trailing,
+    required this.onTap,
+  });
+
+  final String label;
+  final Widget trailing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Text(label, style: TingTypography.body(c.textSecondary)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: trailing,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SingleFieldSheet extends StatelessWidget {
+  const _SingleFieldSheet({
+    required this.title,
+    required this.controller,
+    required this.hintText,
+    this.keyboardType = TextInputType.text,
+    this.prefixText,
+  });
+
+  final String title;
+  final TextEditingController controller;
+  final String hintText;
+  final TextInputType keyboardType;
+  final String? prefixText;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        0,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const TingSheetHandle(),
+          Text(
+            title,
+            style: TingTypography.screenTitle(c.textPrimary)
+                .copyWith(fontSize: 18),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: keyboardType,
+            style: TingTypography.body(c.textPrimary),
+            decoration: InputDecoration(
+              hintText: hintText,
+              prefixText: prefixText,
+              prefixStyle: TingTypography.body(c.textMuted),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TingPrimaryButton(
+            label: 'Done',
+            onPressed: () => Navigator.of(context).pop(controller.text),
+          ),
+        ],
+      ),
+    );
+  }
+}
