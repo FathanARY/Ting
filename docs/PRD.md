@@ -269,7 +269,7 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 - **Email Auto-Sync (Android & iOS):** Connect/Disconnect Gmail (OAuth) or IMAP, Sender Allowlist editor, Sync interval/status, "Sync Now" button.
 - **iOS Quick Capture Setup (iOS only):** Status of `AppIntents` registration, 1-click "Install Back Tap OCR Shortcut" button, step-by-step Back Tap / Automation checklist.
 - **Budget & Preferences:** Monthly budget target (IDR), reminder notification time.
-- **Local Backup & Export:** Export/Import full database as local JSON backup; export transactions to CSV.
+- **Local Backup & Export:** Save/Restore full lossless local database backup (Replace or Merge, excluding secure credentials); export transactions to Excel (`.xlsx`, all transactions or selected month).
 
 ---
 
@@ -394,7 +394,7 @@ All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are sto
 ### Phase 4 — iOS Native Extensions & Daily-Driver Polish
 - Configure Xcode **App Groups**, implement thin Swift `ShareExtension` (Option C) and `AppIntents` / `AppShortcutsProvider` + `ting://ingest` deep link (Option B).
 - Implement `ios_shortcut_bridge.dart` and Settings iOS Setup guide (1-click Shortcut link + Back Tap checklist).
-- Implement local JSON backup/restore and CSV transaction export.
+- Implement local lossless backup/restore (Replace or Merge) and Excel (`.xlsx`) transaction export.
 - **Exit Gate:** End-to-end iOS capture works across Email + Back Tap OCR Shortcut + Share Sheet with cross-channel deduplication verified.
 
 ### Post-MVP Backlog (Do Not Implement Until Approved)

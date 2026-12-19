@@ -257,7 +257,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
 - Grouped iOS/Dime-style `#14171A` settings sections (`1px` hairline dividers):
   - **Capture Channels:** Android Notification Access status (green dot `Active` / amber `Setup required`) + App Whitelist; Email Auto-Sync status + `"Sync Now"` button; iOS Shortcuts 1-click template & Back Tap checklist.
   - **Budget & Reminders:** Monthly budget cap (IDR), daily reminder time.
-  - **Data & Diagnostics:** Categories & Rules, Raw Logs Debugger (with failed count badge), Local JSON Backup / CSV Export, Theme selector (`Dark`, `Light`, `System`).
+  - **Data & Diagnostics:** Categories & Rules, Raw Logs Debugger (with failed count badge), Backup & Export (Save/Restore full local backup + Export to Excel `.xlsx`), Theme selector (`Dark`, `Light`, `System`).
 
 ---
 
