@@ -24,6 +24,37 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.ting.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ting</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>shortcuts</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>ting.daily_bill_reminders</string>
+		<string>ting.periodic_email_sync</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Ting uses the camera to scan paper receipts on-device.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Ting reads selected receipt screenshots on-device to log expenses.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
