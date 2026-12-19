@@ -303,10 +303,10 @@ class TransactionParser {
           r'virtual\s+account\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|berhasil|sukses)\b|[.,\n]|$)',
           caseSensitive: false,
         ),
-        // Transfer in: "Transfer masuk Rp 8.500.000 dari PT TEKNOLOGI NUSANTARA"
+        // Transfer in: "Transfer masuk Rp 8.500.000 dari PT TEKNOLOGI NUSANTARA (Monthly Salary)"
         if (type == TransactionType.income)
           RegExp(
-            r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|ke|sebesar|rp|idr)\b|[.,\n]|$)',
+            r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|ke|sebesar|rp|idr)\b|\s*\(|[.,\n]|$)',
             caseSensitive: false,
           ),
         // Transfer out: "Transfer sebesar Rp 150.000 ke ANDI WIJAYA berhasil"
@@ -445,16 +445,16 @@ class TransactionParser {
   String? _extractGenericMerchant(String text, TransactionType type) {
     final patterns = <RegExp>[
       RegExp(
-        r'(?:merchant|toko|penerima|tujuan)\s*[:\-]\s*([A-Za-z0-9 &\-/.]+?)(?=[,\n|]|$)',
+        r'(?:merchant|toko|penerima|tujuan)\s*[:\-]\s*([A-Za-z0-9 &\-.]+?)(?=\s*//|[,\n|(]|$)',
         caseSensitive: false,
       ),
       if (type == TransactionType.income)
         RegExp(
-          r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|berhasil|sukses)\b|[.,\n]|$)',
+          r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|berhasil|sukses)\b|\s*\(|[.,\n]|$)',
           caseSensitive: false,
         ),
       RegExp(
-        r'\b(?:di|ke|at|to)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|via|pakai|berhasil|sukses|rp|idr)\b|[.,\n]|$)',
+        r'\b(?:di|ke|at|to)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|via|pakai|berhasil|sukses|rp|idr)\b|\s*//|[.,\n(]|$)',
         caseSensitive: false,
       ),
     ];

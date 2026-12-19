@@ -72,12 +72,12 @@ void main() {
       expect(vaPayment.transaction.merchant, 'Tokopedia');
     });
 
-    test('parses BCA incoming transfer / salary', () {
+    test('parses BCA incoming transfer / salary including parenthetical notes', () {
       final outcome = parser.parse(
         RawInput(
           sourceApp: 'BCA',
           rawText:
-              'BCA: Transfer masuk Rp 8.500.000 dari PT TEKNOLOGI NUSANTARA berhasil.',
+              'BCA: Transfer masuk Rp 8.500.000 dari PT TEKNOLOGI NUSANTARA (Monthly Salary).',
           timestamp: ts,
           captureMethod: CaptureMethod.email,
         ),
@@ -85,6 +85,21 @@ void main() {
       expect(outcome.transaction.amount, 8500000);
       expect(outcome.transaction.type, TransactionType.income);
       expect(outcome.transaction.merchant, 'PT Teknologi Nusantara');
+    });
+
+    test('parses OCR receipt text with // field separators', () {
+      final outcome = parser.parse(
+        RawInput(
+          sourceApp: 'QRIS',
+          rawText:
+              'STRUK PEMBAYARAN QRIS // Merchant: Uniqlo Grand Indonesia // Total: Rp 249.000 berhasil',
+          timestamp: ts,
+          captureMethod: CaptureMethod.ocrShare,
+        ),
+      ) as ParseSuccess;
+      expect(outcome.transaction.amount, 249000);
+      expect(outcome.transaction.type, TransactionType.expense);
+      expect(outcome.transaction.merchant, 'Uniqlo Grand Indonesia');
     });
 
     test('parses blu by BCA Digital QRIS and transfer', () {
