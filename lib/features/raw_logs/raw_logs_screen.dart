@@ -13,6 +13,7 @@ import '../../core/database/ting_database.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/services/ingestion_pipeline.dart';
 import '../../core/utils/idr_formatter.dart';
+import '../settings/custom_parsers_screen.dart';
 import '../transactions/transaction_detail_screen.dart';
 import '../transactions/widgets/quick_entry_sheet.dart';
 
@@ -199,6 +200,7 @@ class _RawLogsScreenState extends ConsumerState<RawLogsScreen> {
                           linkedTransaction: linkedTx,
                           onReparse: () => _reparseSingle(log),
                           onConvert: () => _convertLog(log),
+                          onCreateParser: () => _createParserFromLog(log),
                           onIgnore: () => _ignoreLog(log),
                         );
                       },
@@ -256,6 +258,20 @@ class _RawLogsScreenState extends ConsumerState<RawLogsScreen> {
     }
   }
 
+  Future<void> _createParserFromLog(RawLog log) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => CustomParserEditorScreen(
+          initialSource: log.sourceApp,
+          initialSampleText: log.rawText,
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      await _reparseSingle(log);
+    }
+  }
+
   Future<void> _ignoreLog(RawLog log) async {
     await ref.read(databaseProvider).updateRawLog(
           log.id,
@@ -273,6 +289,7 @@ class _RawLogCard extends StatelessWidget {
     required this.linkedTransaction,
     required this.onReparse,
     required this.onConvert,
+    required this.onCreateParser,
     required this.onIgnore,
   });
 
@@ -280,6 +297,7 @@ class _RawLogCard extends StatelessWidget {
   final Transaction? linkedTransaction;
   final VoidCallback onReparse;
   final VoidCallback onConvert;
+  final VoidCallback onCreateParser;
   final VoidCallback onIgnore;
 
   @override
@@ -387,7 +405,10 @@ class _RawLogCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 InkWell(
                   borderRadius: BorderRadius.circular(999),
@@ -411,7 +432,6 @@ class _RawLogCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
                 InkWell(
                   borderRadius: BorderRadius.circular(999),
                   onTap: onConvert,
@@ -433,7 +453,28 @@ class _RawLogCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: onCreateParser,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.surfaceElevated,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: c.borderSubtle),
+                    ),
+                    child: Text(
+                      'Create Parser',
+                      style: TingTypography.caption(
+                        c.textPrimary,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
                 TextButton(
                   onPressed: onIgnore,
                   child: Text(

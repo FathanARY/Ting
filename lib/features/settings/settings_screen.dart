@@ -11,6 +11,7 @@ import '../../core/database/default_seeds.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/services/background_worker.dart';
+import '../../core/services/custom_parser_service.dart';
 import '../../core/services/ingestion_pipeline.dart';
 import '../../core/services/sample_data_service.dart';
 import '../../core/utils/idr_formatter.dart';
@@ -21,6 +22,7 @@ import '../ingestion/email_ingestor.dart';
 import '../ingestion/email_models.dart';
 import '../raw_logs/raw_logs_screen.dart';
 import 'backup_export_screen.dart';
+import 'custom_parsers_screen.dart';
 import 'email_sync_screen.dart';
 import 'ios_quick_capture_screen.dart';
 import 'notification_capture_screen.dart';
@@ -40,6 +42,8 @@ class SettingsScreen extends ConsumerWidget {
     final themeMode =
         ref.watch(themeModeConfigProvider).valueOrNull ?? ThemeMode.dark;
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
+    final customParsersCount =
+        ref.watch(customParserRulesStreamProvider).valueOrNull?.length ?? 0;
     final notifEnabled =
         ref.watch(androidNotifAccessProvider).valueOrNull ?? false;
     final emailAccount = ref.watch(emailAccountStateProvider).valueOrNull ??
@@ -210,6 +214,21 @@ class SettingsScreen extends ConsumerWidget {
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const CategoriesRulesScreen(),
+                      ),
+                    );
+                  },
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.code,
+                  title: 'Custom Parsers',
+                  subtitle: customParsersCount > 0
+                      ? '$customParsersCount custom ${customParsersCount == 1 ? 'rule' : 'rules'}'
+                      : 'Unsupported bank formats',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const CustomParsersScreen(),
                       ),
                     );
                   },
