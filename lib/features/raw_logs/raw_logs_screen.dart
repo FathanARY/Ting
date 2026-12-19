@@ -308,23 +308,29 @@ class _RawLogCard extends StatelessWidget {
             children: [
               Icon(microIcon, size: 15, color: c.textSecondary),
               const SizedBox(width: 7),
-              Flexible(
-                child: Text(
-                  log.sourceApp,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TingTypography.body(
-                    c.textPrimary,
-                    weight: FontWeight.w600,
-                  ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        log.sourceApp,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TingTypography.body(
+                          c.textPrimary,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '· $formattedTime',
+                      style: TingTypography.caption(c.textMuted),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 6),
-              Text(
-                '· $formattedTime',
-                style: TingTypography.caption(c.textMuted),
-              ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
