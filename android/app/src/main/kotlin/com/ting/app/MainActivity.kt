@@ -1,6 +1,7 @@
 package com.ting.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,20 +9,31 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private var notifChannel: MethodChannel? = null
     private var platformChannel: MethodChannel? = null
     private var pendingTestPayload: Pair<String, String>? = null
     private var pendingTestResult: MethodChannel.Result? = null
+    private var pendingImageResult: MethodChannel.Result? = null
+    private var pendingCameraFile: File? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -73,7 +85,156 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+            "pickReceiptImage" -> {
+                launchReceiptGalleryPicker(result)
+            }
+
+            "captureReceiptPhoto" -> {
+                launchReceiptCamera(result)
+            }
+
+            "rasterizePdfFirstPage" -> {
+                val pdfPath = call.argument<String>("path").orEmpty()
+                result.success(rasterizePdfFirstPage(pdfPath))
+            }
+
             else -> result.notImplemented()
+        }
+    }
+
+    private fun receiptsCacheDir(): File {
+        return File(cacheDir, "receipts").apply { mkdirs() }
+    }
+
+    private fun launchReceiptGalleryPicker(result: MethodChannel.Result) {
+        if (pendingImageResult != null) {
+            result.success(null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            pendingImageResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_RECEIPT)
+        } catch (_: Exception) {
+            pendingImageResult = null
+            result.success(null)
+        }
+    }
+
+    private fun launchReceiptCamera(result: MethodChannel.Result) {
+        if (pendingImageResult != null) {
+            result.success(null)
+            return
+        }
+        try {
+            val outFile = File(receiptsCacheDir(), "cam_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                outFile,
+            )
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            pendingCameraFile = outFile
+            pendingImageResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_CAPTURE_RECEIPT)
+        } catch (_: Exception) {
+            pendingCameraFile = null
+            pendingImageResult = null
+            result.success(null)
+        }
+    }
+
+    private fun copyUriToCacheFile(uri: Uri): String? {
+        return try {
+            val outFile = File(receiptsCacheDir(), "picked_${System.currentTimeMillis()}.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            outFile.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun rasterizePdfFirstPage(pdfPath: String): String? {
+        if (pdfPath.isBlank()) return null
+        val sourceFile = File(pdfPath)
+        if (!sourceFile.exists()) return null
+
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        return try {
+            pfd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            if (renderer.pageCount <= 0) return null
+
+            renderer.openPage(0).use { page ->
+                val scale = 2
+                val width = (page.width * scale).coerceIn(600, 2200)
+                val height = (page.height * scale).coerceIn(600, 3200)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                canvas.drawColor(Color.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                val outFile = File(receiptsCacheDir(), "pdf_p0_${System.currentTimeMillis()}.png")
+                FileOutputStream(outFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+                bitmap.recycle()
+                outFile.absolutePath
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                renderer?.close()
+            } catch (_: Exception) {
+            }
+            try {
+                pfd?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    @Deprecated("Uses FlutterActivity result hook for thin photo/camera intents")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_PICK_RECEIPT -> {
+                val res = pendingImageResult
+                pendingImageResult = null
+                if (res != null) {
+                    val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                    res.success(uri?.let(::copyUriToCacheFile))
+                }
+            }
+
+            REQ_CAPTURE_RECEIPT -> {
+                val res = pendingImageResult
+                val file = pendingCameraFile
+                pendingImageResult = null
+                pendingCameraFile = null
+                if (res != null) {
+                    if (resultCode == Activity.RESULT_OK && file != null && file.exists() && file.length() > 0L) {
+                        res.success(file.absolutePath)
+                    } else {
+                        res.success(null)
+                    }
+                }
+            }
         }
     }
 
@@ -278,5 +439,7 @@ class MainActivity : FlutterActivity() {
         const val NOTIFICATIONS_CHANNEL = "com.ting.app/notifications"
         const val PLATFORM_CHANNEL = "com.ting.app/platform"
         private const val REQ_POST_NOTIF = 4102
+        private const val REQ_PICK_RECEIPT = 4103
+        private const val REQ_CAPTURE_RECEIPT = 4104
     }
 }
