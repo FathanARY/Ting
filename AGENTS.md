@@ -1,13 +1,13 @@
 # AGENTS.md — Ting Engineering & Scope Guardrails
 
-This file governs all AI coding agents working in this repository. Keep every change strictly aligned with `docs/PRD.md`.
+This file governs all AI coding agents working in this repository. Keep every change strictly aligned with `docs/PRD.md` (product & behavior) and `docs/DESIGN.md` (visual & interaction spec).
 
 ---
 
 ## 1. Source of Truth & Scope Control
 
-- **Read `docs/PRD.md` first** before planning, scaffolding, or editing features.
-- **No silent drift:** If a task conflicts with `docs/PRD.md`, stop and ask the user before changing requirements or architecture. If approved, update `docs/PRD.md` in its own commit first.
+- **Read `docs/PRD.md` first** before planning, scaffolding, or editing any feature; also **read `docs/DESIGN.md`** before building or modifying any UI, theme, copy, or interaction behavior.
+- **No silent drift:** If a task conflicts with `docs/PRD.md` or `docs/DESIGN.md`, stop and ask the user before changing requirements, UI behavior, or architecture. If approved, update the relevant doc in its own commit first.
 - **Respect Non-Goals:** Do NOT introduce:
   - Cloud backends, Firebase/Supabase sync, multi-user auth, or telemetry/analytics.
   - Cloud LLM/AI API calls for transaction parsing (v1.0 is strictly deterministic regex/rules).
@@ -111,7 +111,7 @@ Every change to the codebase must follow these rules without exception:
    - Subject line: English, imperative mood (`add`, `fix`, `implement`, `refactor`, `update`, `remove`), ≤ 72 characters, no trailing period.
    - Optional body: blank line after subject, concise bullets explaining *why* (not line-by-line *what*) when non-obvious.
    - **Allowed types:** `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `build`, `perf`, `ci`.
-   - **Standard scopes:** `prd`, `agents`, `app`, `db`, `parser`, `dedup`, `categorizer`, `pipeline`, `android`, `ios`, `email`, `ocr`, `shortcuts`, `dashboard`, `transactions`, `categories`, `subscriptions`, `raw-logs`, `settings`.
+   - **Standard scopes:** `prd`, `design`, `agents`, `app`, `db`, `parser`, `dedup`, `categorizer`, `pipeline`, `android`, `ios`, `email`, `ocr`, `shortcuts`, `dashboard`, `transactions`, `categories`, `subscriptions`, `raw-logs`, `settings`.
    - **Examples:**
      - `docs(prd): add Ting product requirements document`
      - `feat(db): define Drift tables for transactions, subscriptions, and raw logs`
