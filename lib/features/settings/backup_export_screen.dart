@@ -11,6 +11,8 @@ import '../../core/services/backup_export_service.dart';
 
 enum _ExcelScope { all, month }
 
+enum _BackupAction { none, savingExcel, sharingExcel, savingBackup, restoring }
+
 /// Backup & Export screen (PRD F6):
 /// - Excel (`.xlsx`) transaction report export (All or Selected Month)
 /// - Full lossless local backup save & restore (Replace or Merge)
@@ -25,7 +27,9 @@ class BackupExportScreen extends ConsumerStatefulWidget {
 class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
   _ExcelScope _scope = _ExcelScope.all;
   late DateTime _selectedMonth;
-  bool _busy = false;
+  _BackupAction _activeAction = _BackupAction.none;
+
+  bool get _busy => _activeAction != _BackupAction.none;
 
   @override
   void initState() {
@@ -228,7 +232,10 @@ class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
                             Expanded(
                               flex: 3,
                               child: TingPrimaryButton(
-                                label: _busy ? 'Exporting...' : 'Save Excel',
+                                label: _activeAction ==
+                                        _BackupAction.savingExcel
+                                    ? 'Saving...'
+                                    : 'Save Excel',
                                 icon: LucideIcons.download,
                                 enabled: !_busy && filteredTxCount > 0,
                                 onPressed: () => _exportExcel(share: false),
@@ -324,7 +331,10 @@ class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
   }
 
   Future<void> _exportExcel({required bool share}) async {
-    setState(() => _busy = true);
+    setState(
+      () => _activeAction =
+          share ? _BackupAction.sharingExcel : _BackupAction.savingExcel,
+    );
     try {
       final service = ref.read(backupExportServiceProvider);
       final result = await service.buildTransactionsExcel(
@@ -360,12 +370,12 @@ class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _activeAction = _BackupAction.none);
     }
   }
 
   Future<void> _saveFullBackup() async {
-    setState(() => _busy = true);
+    setState(() => _activeAction = _BackupAction.savingBackup);
     try {
       final service = ref.read(backupExportServiceProvider);
       final backup = await service.buildFullBackup();
@@ -391,12 +401,12 @@ class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _activeAction = _BackupAction.none);
     }
   }
 
   Future<void> _pickAndRestoreBackup() async {
-    setState(() => _busy = true);
+    setState(() => _activeAction = _BackupAction.restoring);
     try {
       final service = ref.read(backupExportServiceProvider);
       final content = await service.fileHelper.pickBackupFileText();
@@ -439,7 +449,7 @@ class _BackupExportScreenState extends ConsumerState<BackupExportScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _activeAction = _BackupAction.none);
     }
   }
 
