@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../../features/ingestion/email_ingestor.dart';
 import '../database/ting_database.dart';
 import '../parser/subscription_matcher.dart';
 import 'reminder_service.dart';
@@ -15,14 +16,6 @@ class TingBackgroundTasks {
 
   static const String emailSyncUniqueName = 'ting.periodic_email_sync';
   static const String emailSyncTask = 'ting_periodic_email_sync';
-}
-
-/// Optional callback hook wired by Email Auto-Sync so `background_worker.dart`
-/// stays cleanly decoupled while supporting both periodic workers in one dispatcher.
-Future<void> Function()? _backgroundEmailSyncHook;
-
-void registerBackgroundEmailSyncHook(Future<void> Function() hook) {
-  _backgroundEmailSyncHook = hook;
 }
 
 /// Top-level isolate entrypoint required by `workmanager`.
@@ -46,9 +39,7 @@ void tingWorkmanagerDispatcher() {
           return true;
 
         case TingBackgroundTasks.emailSyncTask:
-          if (_backgroundEmailSyncHook != null) {
-            await _backgroundEmailSyncHook!.call();
-          }
+          await EmailIngestor.runBackgroundSync();
           return true;
 
         default:

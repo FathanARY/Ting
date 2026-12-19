@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -18,6 +19,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var notifChannel: MethodChannel? = null
+    private var platformChannel: MethodChannel? = null
     private var pendingTestPayload: Pair<String, String>? = null
     private var pendingTestResult: MethodChannel.Result? = null
 
@@ -31,6 +33,13 @@ class MainActivity : FlutterActivity() {
         notifChannel = channel
         channel.setMethodCallHandler(::handleNotificationMethodCall)
 
+        val helperChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PLATFORM_CHANNEL,
+        )
+        platformChannel = helperChannel
+        helperChannel.setMethodCallHandler(::handlePlatformMethodCall)
+
         TingNotificationEventBus.setListener {
             notifChannel?.invokeMethod("onNotificationQueued", null)
         }
@@ -40,7 +49,32 @@ class MainActivity : FlutterActivity() {
         TingNotificationEventBus.setListener(null)
         notifChannel?.setMethodCallHandler(null)
         notifChannel = null
+        platformChannel?.setMethodCallHandler(null)
+        platformChannel = null
         super.onDestroy()
+    }
+
+    private fun handlePlatformMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "openExternalUrl" -> {
+                val url = call.argument<String>("url").orEmpty()
+                if (url.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
+                    result.success(true)
+                } catch (_: Exception) {
+                    result.success(false)
+                }
+            }
+
+            else -> result.notImplemented()
+        }
     }
 
     private fun handleNotificationMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -242,6 +276,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         const val NOTIFICATIONS_CHANNEL = "com.ting.app/notifications"
+        const val PLATFORM_CHANNEL = "com.ting.app/platform"
         private const val REQ_POST_NOTIF = 4102
     }
 }

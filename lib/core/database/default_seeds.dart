@@ -24,6 +24,9 @@ class AppConfigKeys {
   static const String reminderTime = 'reminder_time'; // e.g. '09:00'
   static const String androidPkgWhitelist = 'android_pkg_whitelist';
   static const String androidCustomApps = 'android_custom_apps';
+  static const String emailSenderWhitelist = 'email_sender_whitelist';
+  static const String emailLastSyncAt = 'email_last_sync_at';
+  static const String emailLastSyncError = 'email_last_sync_error';
 }
 
 /// Default Indonesian categories and keyword rules per docs/PRD.md Section 5.3.
