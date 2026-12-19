@@ -1,0 +1,523 @@
+import '../models/domain_enums.dart';
+import '../models/raw_input.dart';
+
+/// Pure-Dart deterministic parser for Indonesian bank, digital bank, e-wallet,
+/// QRIS, and subscription transaction texts.
+///
+/// Architectural invariant (AGENTS.md):
+/// - Zero Flutter UI, Drift, or platform imports.
+/// - Zero floating-point math for monetary values (strictly whole-integer IDR `int`).
+class TransactionParser {
+  const TransactionParser();
+
+  static final RegExp _otpRegex = RegExp(
+    r'\b(otp|kode\s+verifikasi|verification\s+code|kode\s+rahasia|jangan\s+berikan|'
+    r'jangan\s+bagikan|kode\s+keamanan|kode\s+akses|passcode|one[- ]?time\s+password|'
+    r'pin\s+transaksi|kode\s+otentikasi|2fa|do\s+not\s+share\s+this\s+code)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _promoRegex = RegExp(
+    r'\b(diskon\s+hingga|diskon\s+s/?d|promo\s+spesial|klaim\s+voucher|kode\s+promo|'
+    r'flash\s+sale|gratis\s+ongkir|cashback\s+hingga|cashback\s+s/?d|yuk\s+belanja|'
+    r'jangan\s+lewatkan|buruan\s+serbu|spesial\s+untukmu|up\s+to\s+\d+%)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _confirmedTxVerbRegex = RegExp(
+    r'\b(berhasil|sukses|dibayar|terbayar|diterima|menerima|terpotong|debit|kredit|'
+    r'mutasi|charged|billed|paid|payment\s+successful|receipt|transaksi\s+sebesar|'
+    r'pembayaran\s+sebesar|pembelian\s+sebesar|uang\s+keluar|uang\s+masuk|dana\s+masuk|'
+    r'dana\s+keluar|kamu\s+bayar|kamu\s+kirim|kamu\s+menerima|top\s*up\s+berhasil|'
+    r'isi\s+saldo\s+berhasil|selesai)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _financialSignalRegex = RegExp(
+    r'(rp\.?|idr|qris|berhasil|sukses|pembayaran|pembelian|transfer|debit|kredit|'
+    r'terima|bayar|tagihan|top\s*up|isi\s+saldo|struk|total\s+bayar|receipt|charged|'
+    r'billed|transaksi|saldo|refund|cashback|gaji|payroll)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _incomeSignalRegex = RegExp(
+    r'\b(uang\s+masuk|dana\s+masuk|masuk\s+sebesar|masuk\s+ke|transfer\s+masuk|'
+    r'transfer\s+dari|diterima\s+dari|kamu\s+menerima|menerima\s+transfer|'
+    r'menerima\s+dana|menerima\s+uang|menerima\s+rp|menerima\s+idr|terima\s+uang|'
+    r'kredit\s+rekening|mutasi\s+kredit|top\s*up\s+.*berhasil|top\s*up\s+ovo|'
+    r'isi\s+saldo\s+.*berhasil|cashback\s+(masuk|sebesar|berhasil)|refund|'
+    r'gaji|salary|payroll|bunga\s+tabungan|received\s+from|credited)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _expenseSignalRegex = RegExp(
+    r'\b(pembayaran|bayar|dibayar|pembelian|debit|autodebet|auto\s*debit|'
+    r'uang\s+keluar|dana\s+keluar|keluar\s+sebesar|transfer\s+ke|transfer\s+berhasil\s+ke|'
+    r'berhasil\s+transfer\s+ke|kirim\s+uang|berhasil\s+kirim|kamu\s+kirim|kamu\s+bayar|'
+    r'qris|tagihan|terpotong|tarik\s+tunai|charged|billed|paid|payment|receipt|'
+    r'transaksi\s+sebesar|transaksi\s+qris|transaksi\s+rp|transaksi\s+idr|biaya\s+admin)\b',
+    caseSensitive: false,
+  );
+
+  /// Matches currency-prefixed IDR tokens such as:
+  /// `Rp 50.000`, `Rp50.000,00`, `Rp. 1.250.000`, `IDR 150,000.00`, `IDR 45000`.
+  static final RegExp _currencyAmountRegex = RegExp(
+    r'(?:Rp\.?|IDR)\s*([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{2})?|[0-9]+(?:[.,][0-9]{2})?)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _balanceContextRegex = RegExp(
+    r'(sisa\s+saldo|saldo\s+akhir|saldo\s+tersedia|saldo\s+anda|saldo\s*:|balance\s*:)\s*$',
+    caseSensitive: false,
+  );
+
+  /// Evaluates a [RawInput] into [ParseSuccess], [ParseIgnored], or [ParseFailed].
+  ParseOutcome parse(RawInput input) {
+    final text = input.rawText.trim();
+    if (text.isEmpty) {
+      return const ParseIgnored('Empty message');
+    }
+
+    // 1. Strict OTP / security / verification rejection.
+    if (_otpRegex.hasMatch(text)) {
+      return const ParseIgnored('OTP or verification message');
+    }
+
+    // 2. Promo / marketing filter (unless explicitly confirmed transaction).
+    if (_promoRegex.hasMatch(text) && !_confirmedTxVerbRegex.hasMatch(text)) {
+      return const ParseIgnored('Promotional message');
+    }
+
+    // 3. Non-financial chatter filter (no currency/financial tokens at all).
+    if (!_financialSignalRegex.hasMatch(text)) {
+      return const ParseIgnored('Not a financial message');
+    }
+
+    final normalizedSource = normalizeSourceApp(input.sourceApp, text);
+    final amount = extractAmountIdr(text);
+    if (amount == null || amount <= 0) {
+      final reason = input.captureMethod == CaptureMethod.ocrShare
+          ? "Couldn't read amount"
+          : 'Amount not found';
+      return ParseFailed(reason);
+    }
+
+    final type = detectType(text);
+    final templateMatch = _extractMerchantByTemplate(
+      sourceApp: normalizedSource,
+      text: text,
+      type: type,
+    );
+
+    final merchant = _cleanMerchant(
+      templateMatch.merchant ?? _extractGenericMerchant(text, type) ?? normalizedSource,
+      fallback: normalizedSource,
+    );
+
+    return ParseSuccess(
+      ParsedTransaction(
+        amount: amount,
+        type: type,
+        merchant: merchant,
+        sourceApp: normalizedSource,
+        timestamp: input.timestamp,
+        confidence: templateMatch.templateName != null ? 0.95 : 0.78,
+        matchedTemplate: templateMatch.templateName ?? 'generic_idr',
+      ),
+    );
+  }
+
+  /// Extracts the primary integer IDR amount from [text], ignoring trailing
+  /// account balance figures (`Sisa saldo Rp ...`).
+  int? extractAmountIdr(String text) {
+    final matches = _currencyAmountRegex.allMatches(text).toList();
+    if (matches.isEmpty) return null;
+
+    for (final match in matches) {
+      final beforeStart = (match.start - 28).clamp(0, match.start);
+      final preceding = text.substring(beforeStart, match.start);
+      if (_balanceContextRegex.hasMatch(preceding)) {
+        continue;
+      }
+      final parsed = normalizeIdrAmount(match.group(1)!);
+      if (parsed != null && parsed > 0) {
+        return parsed;
+      }
+    }
+
+    // Fallback: if all matches followed a balance keyword, reject rather than corrupt.
+    return null;
+  }
+
+  /// Normalizes an Indonesian or international formatted amount token into whole
+  /// Rupiah `int` without using floating-point arithmetic.
+  ///
+  /// Examples:
+  /// - `50.000` -> `50000`
+  /// - `50.000,00` -> `50000`
+  /// - `150,000.00` -> `150000`
+  /// - `1.250.000` -> `1250000`
+  /// - `45,000` -> `45000`
+  /// - `38000` -> `38000`
+  static int? normalizeIdrAmount(String rawNumber) {
+    var s = rawNumber.trim().replaceAll(' ', '');
+    if (s.isEmpty) return null;
+
+    final hasDot = s.contains('.');
+    final hasComma = s.contains(',');
+
+    if (hasDot && hasComma) {
+      final lastDot = s.lastIndexOf('.');
+      final lastComma = s.lastIndexOf(',');
+      if (lastComma > lastDot) {
+        // Indonesian style: 1.250.000,00 -> drop decimal `,00`
+        s = s.substring(0, lastComma).replaceAll('.', '');
+      } else {
+        // International style: 1,250,000.00 -> drop decimal `.00`
+        s = s.substring(0, lastDot).replaceAll(',', '');
+      }
+    } else if (hasComma) {
+      final parts = s.split(',');
+      if (parts.length == 2 && parts[1].length == 2) {
+        // Decimal cents: `50000,00`
+        s = parts[0];
+      } else {
+        // Thousands separator: `150,000` or `1,250,000`
+        s = s.replaceAll(',', '');
+      }
+    } else if (hasDot) {
+      final parts = s.split('.');
+      if (parts.length == 2 && parts[1].length == 2) {
+        // Decimal cents: `50000.00`
+        s = parts[0];
+      } else {
+        // Indonesian thousands separator: `50.000` or `1.250.000`
+        s = s.replaceAll('.', '');
+      }
+    }
+
+    final digitsOnly = s.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digitsOnly.isEmpty) return null;
+    return int.tryParse(digitsOnly);
+  }
+
+  /// Detects whether the text represents an expense or income.
+  TransactionType detectType(String text) {
+    final hasIncome = _incomeSignalRegex.hasMatch(text);
+    final hasExpense = _expenseSignalRegex.hasMatch(text);
+
+    if (hasIncome && !hasExpense) return TransactionType.income;
+    if (hasExpense && !hasIncome) return TransactionType.expense;
+    if (hasIncome && hasExpense) {
+      // Disambiguate phrases like "Transfer berhasil masuk dari ..." or "Top up ... berhasil"
+      final strongIncome = RegExp(
+        r'\b(uang\s+masuk|dana\s+masuk|transfer\s+masuk|kamu\s+menerima|menerima\s+transfer|'
+        r'top\s*up\s+.*berhasil|isi\s+saldo\s+.*berhasil|gaji|salary|payroll|refund|cashback\s+masuk)\b',
+        caseSensitive: false,
+      );
+      if (strongIncome.hasMatch(text)) return TransactionType.income;
+    }
+    return TransactionType.expense;
+  }
+
+  /// Normalizes source app names across package labels, notification headers, and emails.
+  static String normalizeSourceApp(String providedSource, String rawText) {
+    final combined = '${providedSource.trim()} $rawText'.toLowerCase();
+    final trimmed = providedSource.trim();
+
+    if (combined.contains('blu ') ||
+        combined.contains('blu:') ||
+        combined.contains('bluaccount') ||
+        combined.contains('bca digital') ||
+        trimmed.toLowerCase() == 'blu') {
+      return 'blu';
+    }
+    if (combined.contains('mybca') ||
+        combined.contains('bca mobile') ||
+        combined.contains('m-bca') ||
+        combined.contains('bca:') ||
+        trimmed.toLowerCase() == 'bca') {
+      return 'BCA';
+    }
+    if (combined.contains('jago') || combined.contains('kantong ')) {
+      return 'Bank Jago';
+    }
+    if (combined.contains('seabank')) return 'SeaBank';
+    if (combined.contains('jenius') || combined.contains('m-card')) {
+      return 'Jenius';
+    }
+    if (combined.contains('gopay') || combined.contains('gojek')) {
+      return 'GoPay';
+    }
+    if (RegExp(r'\bovo\b').hasMatch(combined)) return 'OVO';
+    if (RegExp(r'\bdana\b').hasMatch(combined) &&
+        !combined.contains('dana masuk') &&
+        !combined.contains('dana keluar')) {
+      return 'DANA';
+    }
+    if (trimmed.toLowerCase() == 'dana') return 'DANA';
+    if (combined.contains('shopeepay')) return 'ShopeePay';
+    if (combined.contains('mandiri') || combined.contains("livin'")) {
+      return 'Mandiri';
+    }
+    if (combined.contains('brimo') ||
+        combined.contains('briva') ||
+        RegExp(r'\bbri\b').hasMatch(combined)) {
+      return 'BRI';
+    }
+    if (combined.contains('wondr') || RegExp(r'\bbni\b').hasMatch(combined)) {
+      return 'BNI';
+    }
+    if (combined.contains('apple.com/bill') ||
+        combined.contains('receipt from apple')) {
+      return 'Apple';
+    }
+    if (combined.contains('google play')) return 'Google Play';
+
+    if (trimmed.isNotEmpty) return trimmed;
+    if (combined.contains('qris')) return 'QRIS';
+    return 'Unknown';
+  }
+
+  ({String? merchant, String? templateName}) _extractMerchantByTemplate({
+    required String sourceApp,
+    required String text,
+    required TransactionType type,
+  }) {
+    // 1. Subscription receipts (Spotify, Netflix, Apple/iCloud, Google Play, ChatGPT, Biznet)
+    final subMatch = _matchSubscriptionEmail(text);
+    if (subMatch != null) {
+      return (merchant: subMatch, templateName: 'subscription_receipt');
+    }
+
+    // 2. BCA / myBCA / blu by BCA Digital
+    if (sourceApp == 'BCA' || sourceApp == 'blu') {
+      final bcaMerchant = _firstGroup(text, [
+        // QRIS: "Pembayaran QRIS sebesar Rp 38.000 di FORE COFFEE SUDIRMAN berhasil"
+        RegExp(
+          r'(?:qris|pembayaran|transaksi)[^.\n]*?\bdi\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|dari|pakai|sebesar|rp|idr)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+        // VA / Bill: "Pembayaran Virtual Account TOKOPEDIA sebesar Rp 249.000"
+        RegExp(
+          r'virtual\s+account\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|berhasil|sukses)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+        // Transfer in: "Transfer masuk Rp 8.500.000 dari PT TEKNOLOGI NUSANTARA"
+        if (type == TransactionType.income)
+          RegExp(
+            r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|ke|sebesar|rp|idr)\b|[.,\n]|$)',
+            caseSensitive: false,
+          ),
+        // Transfer out: "Transfer sebesar Rp 150.000 ke ANDI WIJAYA berhasil"
+        RegExp(
+          r'\bke\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|sebesar|rp|idr|dari|pakai)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+      ]);
+      if (bcaMerchant != null) {
+        return (
+          merchant: bcaMerchant,
+          templateName: sourceApp == 'blu' ? 'blu_bca_digital' : 'bca_mobile',
+        );
+      }
+    }
+
+    // 3. Digital Banks: Bank Jago, SeaBank, Jenius
+    if (sourceApp == 'Bank Jago' ||
+        sourceApp == 'SeaBank' ||
+        sourceApp == 'Jenius') {
+      final digiMerchant = _firstGroup(text, [
+        // Jago: "Kamu bayar Rp 35.000 ke FORE COFFEE pakai Kantong Jajan"
+        RegExp(
+          r'(?:bayar|kirim|transfer|pembayaran|transaksi)[^.\n]*?\b(?:ke|di|untuk)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:pakai|dari|berhasil|sukses|dengan|sebesar|rp|idr)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+        if (type == TransactionType.income)
+          RegExp(
+            r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|ke|rp|idr)\b|[.,\n]|$)',
+            caseSensitive: false,
+          ),
+      ]);
+      if (digiMerchant != null) {
+        return (
+          merchant: digiMerchant,
+          templateName: sourceApp.toLowerCase().replaceAll(' ', '_'),
+        );
+      }
+    }
+
+    // 4. E-Wallets: GoPay, OVO, DANA, ShopeePay
+    if (sourceApp == 'GoPay' ||
+        sourceApp == 'OVO' ||
+        sourceApp == 'DANA' ||
+        sourceApp == 'ShopeePay') {
+      if (type == TransactionType.income &&
+          RegExp(r'\b(top\s*up|isi\s+saldo)\b', caseSensitive: false)
+              .hasMatch(text)) {
+        final fromMatch = _firstGroup(text, [
+          RegExp(
+            r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|sebesar|rp|idr)\b|[.,\n]|$)',
+            caseSensitive: false,
+          ),
+        ]);
+        return (
+          merchant: fromMatch != null
+              ? 'Top Up $sourceApp ($fromMatch)'
+              : 'Top Up $sourceApp',
+          templateName: '${sourceApp.toLowerCase()}_topup',
+        );
+      }
+
+      final walletMerchant = _firstGroup(text, [
+        RegExp(
+          r'\b(?:ke|di)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:via|sebesar|berhasil|sukses|rp|idr|dari)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+        if (type == TransactionType.income)
+          RegExp(
+            r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:berhasil|sukses|sebesar|rp|idr)\b|[.,\n]|$)',
+            caseSensitive: false,
+          ),
+      ]);
+      if (walletMerchant != null) {
+        return (
+          merchant: walletMerchant,
+          templateName: '${sourceApp.toLowerCase()}_wallet',
+        );
+      }
+    }
+
+    // 5. State Banks: Mandiri (Livin'), BRI (BRImo), BNI (wondr)
+    if (sourceApp == 'Mandiri' || sourceApp == 'BRI' || sourceApp == 'BNI') {
+      final stateBankMerchant = _firstGroup(text, [
+        RegExp(
+          r'pembelian\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|berhasil|sukses)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+        RegExp(
+          r'\b(?:di|ke)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|berhasil|sukses|rp|idr)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+        if (type == TransactionType.income)
+          RegExp(
+            r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|berhasil|sukses|rp|idr)\b|[.,\n]|$)',
+            caseSensitive: false,
+          ),
+      ]);
+      if (stateBankMerchant != null) {
+        return (
+          merchant: stateBankMerchant,
+          templateName: '${sourceApp.toLowerCase()}_bank',
+        );
+      }
+    }
+
+    return (merchant: null, templateName: null);
+  }
+
+  String? _matchSubscriptionEmail(String text) {
+    final knownServices = <String, RegExp>{
+      'Spotify Premium': RegExp(r'\bspotify(\s+premium)?\b', caseSensitive: false),
+      'Netflix': RegExp(r'\bnetflix(\s+\w+)?\b', caseSensitive: false),
+      'iCloud+': RegExp(r'\bicloud\+?(?:\s+\d+\s*[gt]b)?\b', caseSensitive: false),
+      'YouTube Premium': RegExp(r'\byoutube\s+premium\b', caseSensitive: false),
+      'ChatGPT Plus': RegExp(r'\b(chatgpt|openai)\b', caseSensitive: false),
+      'Claude Pro': RegExp(r'\bclaude(\s+pro)?\b', caseSensitive: false),
+      'Disney+ Hotstar': RegExp(r'\bdisney\+?\b', caseSensitive: false),
+      'Biznet Home': RegExp(r'\bbiznet\b', caseSensitive: false),
+      'IndiHome': RegExp(r'\bindihome\b', caseSensitive: false),
+    };
+
+    for (final entry in knownServices.entries) {
+      final m = entry.value.firstMatch(text);
+      if (m != null) {
+        final matched = m.group(0)!.trim();
+        if (entry.key == 'iCloud+' || entry.key == 'Netflix') {
+          return matched;
+        }
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  String? _extractGenericMerchant(String text, TransactionType type) {
+    final patterns = <RegExp>[
+      RegExp(
+        r'(?:merchant|toko|penerima|tujuan)\s*[:\-]\s*([A-Za-z0-9 &\-/.]+?)(?=[,\n|]|$)',
+        caseSensitive: false,
+      ),
+      if (type == TransactionType.income)
+        RegExp(
+          r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|berhasil|sukses)\b|[.,\n]|$)',
+          caseSensitive: false,
+        ),
+      RegExp(
+        r'\b(?:di|ke|at|to)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|via|pakai|berhasil|sukses|rp|idr)\b|[.,\n]|$)',
+        caseSensitive: false,
+      ),
+    ];
+    return _firstGroup(text, patterns);
+  }
+
+  String? _firstGroup(String text, List<RegExp> patterns) {
+    for (final rx in patterns) {
+      final m = rx.firstMatch(text);
+      if (m != null && m.groupCount >= 1) {
+        final value = m.group(1)?.trim();
+        if (value != null && value.length >= 2) {
+          return value;
+        }
+      }
+    }
+    return null;
+  }
+
+  String _cleanMerchant(String raw, {required String fallback}) {
+    var cleaned = raw
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'^[\-:•/]+|[\-:•/]+$'), '')
+        .trim();
+
+    if (cleaned.isEmpty ||
+        cleaned.toLowerCase() == 'qris' ||
+        cleaned.toLowerCase() == 'rekening') {
+      return fallback;
+    }
+
+    // Convert ALL-CAPS bank merchant strings (e.g., "FORE COFFEE SUDIRMAN") to clean Title Case,
+    // while preserving short acronyms like PLN, MRT, KFC, BCA, PT.
+    final isAllUpper =
+        cleaned == cleaned.toUpperCase() && cleaned != cleaned.toLowerCase();
+    if (isAllUpper) {
+      const keepUpper = {
+        'PT',
+        'CV',
+        'PLN',
+        'PDAM',
+        'BPJS',
+        'MRT',
+        'KRL',
+        'KAI',
+        'KFC',
+        'MCD',
+        'BCA',
+        'BRI',
+        'BNI',
+        'OVO',
+        'DANA',
+        'QRIS',
+        'VA',
+        'ID',
+      };
+      cleaned = cleaned.split(' ').map((word) {
+        if (word.isEmpty) return word;
+        if (keepUpper.contains(word)) return word;
+        return word[0].toUpperCase() + word.substring(1).toLowerCase();
+      }).join(' ');
+    }
+
+    return cleaned;
+  }
+}
