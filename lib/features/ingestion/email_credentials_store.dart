@@ -42,6 +42,7 @@ class GmailOAuthCredentials {
   const GmailOAuthCredentials({
     required this.email,
     required this.clientId,
+    this.clientSecret = '',
     required this.accessToken,
     required this.refreshToken,
     required this.expiresAtMs,
@@ -49,6 +50,7 @@ class GmailOAuthCredentials {
 
   final String email;
   final String clientId;
+  final String clientSecret;
   final String accessToken;
   final String refreshToken;
   final int expiresAtMs;
@@ -84,6 +86,7 @@ class EmailCredentialsStore {
   static const _kProvider = 'ting_email_provider';
   static const _kEmail = 'ting_email_address';
   static const _kGmailClientId = 'ting_gmail_client_id';
+  static const _kGmailClientSecret = 'ting_gmail_client_secret';
   static const _kGmailAccessToken = 'ting_gmail_access_token';
   static const _kGmailRefreshToken = 'ting_gmail_refresh_token';
   static const _kGmailExpiresAt = 'ting_gmail_expires_at_ms';
@@ -96,6 +99,11 @@ class EmailCredentialsStore {
   /// `--dart-define=GMAIL_CLIENT_ID=...` (never committed to Git).
   static const String compileTimeGmailClientId =
       String.fromEnvironment('GMAIL_CLIENT_ID');
+
+  /// Optional compile-time OAuth Client Secret (Desktop clients only) supplied
+  /// locally via `--dart-define=GMAIL_CLIENT_SECRET=...`.
+  static const String compileTimeGmailClientSecret =
+      String.fromEnvironment('GMAIL_CLIENT_SECRET');
 
   Future<EmailProviderType> readProvider() async {
     return EmailProviderType.fromKey(await _store.read(_kProvider));
@@ -111,6 +119,12 @@ class EmailCredentialsStore {
     return compileTimeGmailClientId.trim();
   }
 
+  Future<String> readSavedGmailClientSecret() async {
+    final stored = (await _store.read(_kGmailClientSecret))?.trim() ?? '';
+    if (stored.isNotEmpty) return stored;
+    return compileTimeGmailClientSecret.trim();
+  }
+
   Future<void> saveGmailClientId(String clientId) async {
     await _store.write(_kGmailClientId, clientId.trim());
   }
@@ -119,6 +133,12 @@ class EmailCredentialsStore {
     await _store.write(_kProvider, EmailProviderType.gmailOAuth.key);
     await _store.write(_kEmail, creds.email.trim());
     await _store.write(_kGmailClientId, creds.clientId.trim());
+    final cleanSecret = creds.clientSecret.trim();
+    if (cleanSecret.isNotEmpty) {
+      await _store.write(_kGmailClientSecret, cleanSecret);
+    } else {
+      await _store.delete(_kGmailClientSecret);
+    }
     await _store.write(_kGmailAccessToken, creds.accessToken);
     await _store.write(_kGmailRefreshToken, creds.refreshToken);
     await _store.write(_kGmailExpiresAt, '${creds.expiresAtMs}');
@@ -129,6 +149,7 @@ class EmailCredentialsStore {
     if (provider != EmailProviderType.gmailOAuth) return null;
     final email = await readEmailAddress();
     final clientId = await readSavedGmailClientId();
+    final clientSecret = await readSavedGmailClientSecret();
     final accessToken = await _store.read(_kGmailAccessToken) ?? '';
     final refreshToken = await _store.read(_kGmailRefreshToken) ?? '';
     final expiresAtMs =
@@ -137,6 +158,7 @@ class EmailCredentialsStore {
     return GmailOAuthCredentials(
       email: email,
       clientId: clientId,
+      clientSecret: clientSecret,
       accessToken: accessToken,
       refreshToken: refreshToken,
       expiresAtMs: expiresAtMs,
@@ -174,6 +196,7 @@ class EmailCredentialsStore {
     for (final key in const [
       _kProvider,
       _kEmail,
+      _kGmailClientSecret,
       _kGmailAccessToken,
       _kGmailRefreshToken,
       _kGmailExpiresAt,

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ting/core/database/ting_database.dart';
 import 'package:ting/core/models/domain_enums.dart';
@@ -45,6 +46,8 @@ class _FakeEmailFetcher implements EmailFetcherClient {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('EmailHtmlCleaner', () {
     test('strips style/script/HTML tags and decodes entities cleanly', () {
       const html = '''
@@ -117,6 +120,197 @@ void main() {
       expect(
         ImapMailClient.formatImapDate(DateTime(2026, 12, 1)),
         '01-Dec-2026',
+      );
+    });
+
+    test('validates Google Client ID and derives reversed iOS URL scheme', () {
+      expect(
+        GmailRestClient.reversedClientIdScheme(
+          ' 1234567890-abcDEF.apps.googleusercontent.com ',
+        ),
+        'com.googleusercontent.apps.1234567890-abcDEF',
+      );
+      expect(GmailRestClient.reversedClientIdScheme(''), isNull);
+      expect(
+        GmailRestClient.reversedClientIdScheme('.apps.googleusercontent.com'),
+        isNull,
+      );
+      expect(
+        GmailRestClient.reversedClientIdScheme('not-a-google-client-id'),
+        isNull,
+      );
+      expect(
+        GmailRestClient.reversedClientIdScheme(
+          'com.googleusercontent.apps.123456-abc',
+        ),
+        isNull,
+      );
+      expect(
+        GmailRestClient.reversedClientIdScheme(
+          'bad id.apps.googleusercontent.com',
+        ),
+        isNull,
+      );
+    });
+
+    test('persists optional Gmail clientSecret and wipes it on clearAll',
+        () async {
+      final credStore = EmailCredentialsStore(_MemorySecureStore());
+      await credStore.saveGmailCredentials(
+        GmailOAuthCredentials(
+          email: 'user@gmail.com',
+          clientId: '12345-desktop.apps.googleusercontent.com',
+          clientSecret: 'GOCSPX-test-secret',
+          accessToken: 'access-1',
+          refreshToken: 'refresh-1',
+          expiresAtMs: DateTime.now().millisecondsSinceEpoch + 3600000,
+        ),
+      );
+
+      final loaded = await credStore.readGmailCredentials();
+      expect(loaded, isNotNull);
+      expect(loaded!.clientSecret, 'GOCSPX-test-secret');
+
+      await credStore.clearAll();
+      expect(await credStore.readSavedGmailClientSecret(), isEmpty);
+      expect(await credStore.readGmailCredentials(), isNull);
+    });
+
+    test('iOS OAuth invokes ASWebAuthenticationSession with reversed scheme',
+        () async {
+      const channel = MethodChannel('com.ting.app/platform_test_ios');
+      String? capturedMethod;
+      Map<Object?, Object?>? capturedArgs;
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        capturedMethod = call.method;
+        capturedArgs = call.arguments as Map<Object?, Object?>?;
+        throw PlatformException(
+          code: 'CANCELLED',
+          message: 'Google sign-in cancelled',
+        );
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final client = GmailRestClient(
+        credentialsStore: EmailCredentialsStore(_MemorySecureStore()),
+        platformChannel: channel,
+        useWebAuthSession: true,
+      );
+
+      await expectLater(
+        () => client.signInWithPkce(
+          clientId: '987654-iosclient.apps.googleusercontent.com',
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Google sign-in cancelled',
+          ),
+        ),
+      );
+
+      expect(capturedMethod, 'startWebAuthSession');
+      expect(
+        capturedArgs?['callbackScheme'],
+        'com.googleusercontent.apps.987654-iosclient',
+      );
+      final authUri = Uri.parse(capturedArgs?['url'] as String);
+      expect(
+        authUri.queryParameters['redirect_uri'],
+        'com.googleusercontent.apps.987654-iosclient:/oauth2redirect',
+      );
+      expect(authUri.queryParameters['code_challenge_method'], 'S256');
+      expect(
+        authUri.queryParameters['scope'],
+        contains('gmail.readonly'),
+      );
+    });
+
+    test('iOS OAuth rejects mismatched state or denied callback cleanly',
+        () async {
+      const channel = MethodChannel('com.ting.app/platform_test_ios_state');
+      String callbackToReturn =
+          'com.googleusercontent.apps.123-abc:/oauth2redirect?code=abc&state=wrong';
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => callbackToReturn);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final client = GmailRestClient(
+        credentialsStore: EmailCredentialsStore(_MemorySecureStore()),
+        platformChannel: channel,
+        useWebAuthSession: true,
+      );
+
+      await expectLater(
+        () => client.signInWithPkce(
+          clientId: '123-abc.apps.googleusercontent.com',
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Invalid OAuth callback response',
+          ),
+        ),
+      );
+
+      callbackToReturn =
+          'com.googleusercontent.apps.123-abc:/oauth2redirect?error=access_denied';
+      await expectLater(
+        () => client.signInWithPkce(
+          clientId: '123-abc.apps.googleusercontent.com',
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Google sign-in denied (access_denied)',
+          ),
+        ),
+      );
+    });
+
+    test('loopback OAuth fails immediately when openExternalUrl returns false',
+        () async {
+      const channel = MethodChannel('com.ting.app/platform_test_android');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openExternalUrl');
+        return false;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final client = GmailRestClient(
+        credentialsStore: EmailCredentialsStore(_MemorySecureStore()),
+        platformChannel: channel,
+        useWebAuthSession: false,
+      );
+
+      await expectLater(
+        () => client.signInWithPkce(
+          clientId: '123-desktop.apps.googleusercontent.com',
+          timeout: const Duration(seconds: 10),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Unable to open browser for Google sign-in',
+          ),
+        ),
       );
     });
   });

@@ -178,11 +178,17 @@ class EmailIngestor {
     await saveSenderGroups(updated);
   }
 
-  /// Connects Gmail via RFC 8252 PKCE OAuth2 (`gmail.readonly`), schedules
-  /// 30-min background sync, and executes the initial current-month sync.
-  Future<EmailSyncSummary> connectGmail({required String clientId}) async {
+  /// Connects Gmail via OAuth2 PKCE (`gmail.readonly`), schedules periodic
+  /// background sync, and executes the initial current-month sync.
+  Future<EmailSyncSummary> connectGmail({
+    required String clientId,
+    String clientSecret = '',
+  }) async {
     final client = GmailRestClient(credentialsStore: credentialsStore);
-    await client.signInWithPkce(clientId: clientId);
+    await client.signInWithPkce(
+      clientId: clientId,
+      clientSecret: clientSecret,
+    );
     await _db.setConfig(AppConfigKeys.emailLastSyncAt, '');
     await _db.setConfig(AppConfigKeys.emailLastSyncError, '');
     final interval = await readSyncIntervalMinutes();

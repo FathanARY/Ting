@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:enough_mail/enough_mail.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/parser/email_html_cleaner.dart';
@@ -26,55 +27,222 @@ class GmailRestClient implements EmailFetcherClient {
   GmailRestClient({
     required this.credentialsStore,
     HttpClient? httpClient,
-  }) : _http = httpClient ?? HttpClient();
+    MethodChannel? platformChannel,
+    bool? useWebAuthSession,
+  })  : _http = httpClient ?? HttpClient(),
+        _channel = platformChannel ?? _defaultPlatformChannel,
+        _useWebAuthSession = useWebAuthSession ??
+            (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
 
   final EmailCredentialsStore credentialsStore;
   final HttpClient _http;
+  final MethodChannel _channel;
+  final bool _useWebAuthSession;
 
-  static const _platformChannel = MethodChannel('com.ting.app/platform');
+  static const _defaultPlatformChannel = MethodChannel('com.ting.app/platform');
+  static const _googleClientIdSuffix = '.apps.googleusercontent.com';
   static const _gmailScope =
       'https://www.googleapis.com/auth/gmail.readonly email';
   static const _authEndpoint = 'https://accounts.google.com/o/oauth2/v2/auth';
   static const _tokenEndpoint = 'https://oauth2.googleapis.com/token';
   static const _gmailBase = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
-  /// Executes RFC 8252 loopback OAuth 2.0 + PKCE (`S256`) sign-in using the
-  /// user's local Google Cloud OAuth Client ID and persists tokens in
-  /// `flutter_secure_storage`.
+  /// Validates a Google OAuth Client ID and derives its reversed URL scheme
+  /// (`com.googleusercontent.apps.<prefix>`) required for iOS OAuth redirects.
+  /// Returns `null` if [clientId] does not match `<prefix>.apps.googleusercontent.com`.
+  static String? reversedClientIdScheme(String clientId) {
+    final trimmed = clientId.trim();
+    if (trimmed.isEmpty) return null;
+    if (!trimmed.toLowerCase().endsWith(_googleClientIdSuffix)) return null;
+    final prefix = trimmed.substring(
+      0,
+      trimmed.length - _googleClientIdSuffix.length,
+    );
+    if (prefix.isEmpty ||
+        prefix.contains(RegExp(r'\s')) ||
+        prefix.contains('/')) {
+      return null;
+    }
+    return 'com.googleusercontent.apps.$prefix';
+  }
+
+  static Uri _buildAuthUri({
+    required String clientId,
+    required String redirectUri,
+    required String challenge,
+    required String state,
+  }) {
+    return Uri.parse(_authEndpoint).replace(
+      queryParameters: {
+        'client_id': clientId,
+        'redirect_uri': redirectUri,
+        'response_type': 'code',
+        'scope': _gmailScope,
+        'code_challenge': challenge,
+        'code_challenge_method': 'S256',
+        'access_type': 'offline',
+        'prompt': 'consent',
+        'state': state,
+      },
+    );
+  }
+
+  /// Executes OAuth 2.0 + PKCE (`S256`) sign-in using:
+  /// - iOS: `ASWebAuthenticationSession` + reversed client ID redirect (`com.googleusercontent.apps.<id>:/oauth2redirect`),
+  ///   keeping the app alive in-process and requiring no `client_secret`.
+  /// - Android/Desktop: RFC 8252 loopback (`http://127.0.0.1:<port>/callback`) with optional `clientSecret`.
   Future<GmailOAuthCredentials> signInWithPkce({
     required String clientId,
+    String clientSecret = '',
     Duration timeout = const Duration(minutes: 3),
   }) async {
     final trimmedClientId = clientId.trim();
+    final trimmedClientSecret = clientSecret.trim();
     if (trimmedClientId.isEmpty) {
       throw StateError('Google OAuth Client ID is required');
     }
+    final callbackScheme = reversedClientIdScheme(trimmedClientId);
+    if (callbackScheme == null) {
+      throw StateError(
+        'Invalid Google OAuth Client ID (expected xxxx.apps.googleusercontent.com)',
+      );
+    }
 
     final verifier = _generateCodeVerifier();
-    final challenge = _base64UrlNoPad(sha256.convert(utf8.encode(verifier)).bytes);
+    final challenge =
+        _base64UrlNoPad(sha256.convert(utf8.encode(verifier)).bytes);
     final state = _generateCodeVerifier(length: 24);
 
+    final ({String code, String redirectUri}) authResult;
+    if (_useWebAuthSession) {
+      authResult = await _authorizeWithWebAuthSession(
+        clientId: trimmedClientId,
+        callbackScheme: callbackScheme,
+        challenge: challenge,
+        state: state,
+        timeout: timeout,
+      );
+    } else {
+      authResult = await _authorizeWithLoopback(
+        clientId: trimmedClientId,
+        challenge: challenge,
+        state: state,
+        timeout: timeout,
+      );
+    }
+
+    final tokenFields = <String, String>{
+      'client_id': trimmedClientId,
+      'code': authResult.code,
+      'code_verifier': verifier,
+      'grant_type': 'authorization_code',
+      'redirect_uri': authResult.redirectUri,
+      if (trimmedClientSecret.isNotEmpty) 'client_secret': trimmedClientSecret,
+    };
+    final tokenJson = await _postForm(_tokenEndpoint, tokenFields);
+
+    final accessToken = tokenJson['access_token'] as String? ?? '';
+    final refreshToken = tokenJson['refresh_token'] as String? ?? '';
+    final expiresIn = (tokenJson['expires_in'] as num?)?.toInt() ?? 3600;
+    if (accessToken.isEmpty) {
+      throw StateError('Failed to obtain Gmail access token');
+    }
+
+    final profile = await _getJson('$_gmailBase/profile', accessToken);
+    final emailAddress = (profile['emailAddress'] as String? ?? '').trim();
+    if (emailAddress.isEmpty) {
+      throw StateError('Unable to read Gmail profile address');
+    }
+
+    final creds = GmailOAuthCredentials(
+      email: emailAddress,
+      clientId: trimmedClientId,
+      clientSecret: trimmedClientSecret,
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      expiresAtMs: DateTime.now().toUtc().millisecondsSinceEpoch +
+          (expiresIn * 1000),
+    );
+    await credentialsStore.saveGmailCredentials(creds);
+    return creds;
+  }
+
+  Future<({String code, String redirectUri})> _authorizeWithWebAuthSession({
+    required String clientId,
+    required String callbackScheme,
+    required String challenge,
+    required String state,
+    required Duration timeout,
+  }) async {
+    final redirectUri = '$callbackScheme:/oauth2redirect';
+    final authUri = _buildAuthUri(
+      clientId: clientId,
+      redirectUri: redirectUri,
+      challenge: challenge,
+      state: state,
+    );
+
+    final String? rawCallback;
+    try {
+      rawCallback = await _channel
+          .invokeMethod<String>('startWebAuthSession', {
+            'url': authUri.toString(),
+            'callbackScheme': callbackScheme,
+          })
+          .timeout(timeout);
+    } on PlatformException catch (err) {
+      if (err.code == 'CANCELLED') {
+        throw StateError('Google sign-in cancelled');
+      }
+      final msg = err.message?.trim() ?? '';
+      throw StateError(
+        msg.isNotEmpty ? msg : 'Unable to open Google sign-in',
+      );
+    } on MissingPluginException {
+      throw StateError('iOS Google sign-in bridge unavailable — rebuild app');
+    }
+
+    if (rawCallback == null || rawCallback.trim().isEmpty) {
+      throw StateError('Google sign-in returned no callback URL');
+    }
+
+    final callbackUri = Uri.parse(rawCallback);
+    final params = callbackUri.queryParameters;
+    final error = params['error'];
+    if (error != null && error.isNotEmpty) {
+      throw StateError('Google sign-in denied ($error)');
+    }
+    final code = params['code'];
+    final returnedState = params['state'];
+    if (code == null || code.isEmpty || returnedState != state) {
+      throw StateError('Invalid OAuth callback response');
+    }
+    return (code: code, redirectUri: redirectUri);
+  }
+
+  Future<({String code, String redirectUri})> _authorizeWithLoopback({
+    required String clientId,
+    required String challenge,
+    required String state,
+    required Duration timeout,
+  }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final redirectUri = 'http://127.0.0.1:${server.port}/callback';
 
     try {
-      final authUri = Uri.parse(_authEndpoint).replace(
-        queryParameters: {
-          'client_id': trimmedClientId,
-          'redirect_uri': redirectUri,
-          'response_type': 'code',
-          'scope': _gmailScope,
-          'code_challenge': challenge,
-          'code_challenge_method': 'S256',
-          'access_type': 'offline',
-          'prompt': 'consent',
-          'state': state,
-        },
+      final authUri = _buildAuthUri(
+        clientId: clientId,
+        redirectUri: redirectUri,
+        challenge: challenge,
+        state: state,
       );
 
-      await _platformChannel.invokeMethod<bool>('openExternalUrl', {
+      final opened = await _channel.invokeMethod<bool>('openExternalUrl', {
         'url': authUri.toString(),
       });
+      if (opened != true) {
+        throw StateError('Unable to open browser for Google sign-in');
+      }
 
       final callbackRequest = await server.first.timeout(timeout);
       final params = callbackRequest.uri.queryParameters;
@@ -98,38 +266,7 @@ class GmailRestClient implements EmailFetcherClient {
       if (code == null || code.isEmpty || returnedState != state) {
         throw StateError('Invalid OAuth callback response');
       }
-
-      final tokenJson = await _postForm(_tokenEndpoint, {
-        'client_id': trimmedClientId,
-        'code': code,
-        'code_verifier': verifier,
-        'grant_type': 'authorization_code',
-        'redirect_uri': redirectUri,
-      });
-
-      final accessToken = tokenJson['access_token'] as String? ?? '';
-      final refreshToken = tokenJson['refresh_token'] as String? ?? '';
-      final expiresIn = (tokenJson['expires_in'] as num?)?.toInt() ?? 3600;
-      if (accessToken.isEmpty) {
-        throw StateError('Failed to obtain Gmail access token');
-      }
-
-      final profile = await _getJson('$_gmailBase/profile', accessToken);
-      final emailAddress = (profile['emailAddress'] as String? ?? '').trim();
-      if (emailAddress.isEmpty) {
-        throw StateError('Unable to read Gmail profile address');
-      }
-
-      final creds = GmailOAuthCredentials(
-        email: emailAddress,
-        clientId: trimmedClientId,
-        accessToken: accessToken,
-        refreshToken: refreshToken,
-        expiresAtMs: DateTime.now().toUtc().millisecondsSinceEpoch +
-            (expiresIn * 1000),
-      );
-      await credentialsStore.saveGmailCredentials(creds);
-      return creds;
+      return (code: code, redirectUri: redirectUri);
     } finally {
       await server.close(force: true);
     }
@@ -147,6 +284,8 @@ class GmailRestClient implements EmailFetcherClient {
 
     final refreshed = await _postForm(_tokenEndpoint, {
       'client_id': current.clientId,
+      if (current.clientSecret.isNotEmpty)
+        'client_secret': current.clientSecret,
       'refresh_token': current.refreshToken,
       'grant_type': 'refresh_token',
     });
@@ -159,6 +298,7 @@ class GmailRestClient implements EmailFetcherClient {
     final updated = GmailOAuthCredentials(
       email: current.email,
       clientId: current.clientId,
+      clientSecret: current.clientSecret,
       accessToken: newAccess,
       refreshToken: current.refreshToken,
       expiresAtMs:
@@ -320,7 +460,21 @@ class GmailRestClient implements EmailFetcherClient {
     final resp = await req.close();
     final body = await resp.transform(utf8.decoder).join();
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw HttpException('OAuth token request failed (${resp.statusCode})');
+      var detail = '';
+      try {
+        final errJson = jsonDecode(body);
+        if (errJson is Map<String, dynamic>) {
+          final desc = (errJson['error_description'] as String? ?? '').trim();
+          final code = (errJson['error'] as String? ?? '').trim();
+          detail = desc.isNotEmpty ? desc : code;
+        }
+      } catch (_) {
+        // Ignore non-JSON error body.
+      }
+      final suffix = detail.isNotEmpty ? ': $detail' : '';
+      throw HttpException(
+        'OAuth token request failed (${resp.statusCode})$suffix',
+      );
     }
     return jsonDecode(body) as Map<String, dynamic>;
   }
