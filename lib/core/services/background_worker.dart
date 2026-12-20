@@ -26,6 +26,7 @@ void tingWorkmanagerDispatcher() {
     try {
       switch (taskName) {
         case TingBackgroundTasks.dailyRemindersTask:
+        case TingBackgroundTasks.dailyRemindersUniqueName:
           final db = TingDatabase();
           try {
             final reminders = ReminderService(
@@ -39,6 +40,7 @@ void tingWorkmanagerDispatcher() {
           return true;
 
         case TingBackgroundTasks.emailSyncTask:
+        case TingBackgroundTasks.emailSyncUniqueName:
           await EmailIngestor.runBackgroundSync();
           return true;
 
