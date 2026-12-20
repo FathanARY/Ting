@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Flutter
 import PDFKit
 import PhotosUI
@@ -7,8 +8,8 @@ import os
 
 /// Thin iOS MethodChannel bridge servicing:
 ///  - `com.ting.app/ios_shortcuts`: App Groups queue drain/ack, Shortcuts readiness, deep link ping
-///  - `com.ting.app/platform`: external URL launch, Photo/Camera pick, PDF page-1 rasterizer,
-///    native Share/Save export, and Document Picker restore
+///  - `com.ting.app/platform`: ASWebAuthenticationSession OAuth, external URL launch, Photo/Camera pick,
+///    PDF page-1 rasterizer, native Share/Save export, and Document Picker restore
 @MainActor
 final class TingPlatformBridge: NSObject {
     static let shared = TingPlatformBridge()
@@ -23,6 +24,9 @@ final class TingPlatformBridge: NSObject {
     private var pendingImageResult: FlutterResult?
     private var pendingBackupResult: FlutterResult?
     private var pendingStatementResult: FlutterResult?
+    private var activeAuthSession: ASWebAuthenticationSession?
+    private var activeAuthSessionId: UUID?
+    private var pendingAuthResult: FlutterResult?
 
     private override init() {
         super.init()
@@ -138,6 +142,34 @@ final class TingPlatformBridge: NSObject {
         let args = call.arguments as? [String: Any]
 
         switch call.method {
+        case "startWebAuthSession":
+            guard
+                let raw = args?["url"] as? String,
+                let url = URL(string: raw),
+                let rawScheme = args?["callbackScheme"] as? String
+            else {
+                result(
+                    FlutterError(
+                        code: "INVALID_ARGS",
+                        message: "Missing OAuth URL or callback scheme",
+                        details: nil
+                    )
+                )
+                return
+            }
+            let callbackScheme = rawScheme.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !callbackScheme.isEmpty else {
+                result(
+                    FlutterError(
+                        code: "INVALID_ARGS",
+                        message: "Callback scheme must not be empty",
+                        details: nil
+                    )
+                )
+                return
+            }
+            startWebAuthSession(url: url, callbackScheme: callbackScheme, result: result)
+
         case "openExternalUrl":
             guard let raw = args?["url"] as? String, let url = URL(string: raw) else {
                 result(false)
@@ -382,6 +414,105 @@ final class TingPlatformBridge: NSObject {
         picker.allowsMultipleSelection = false
         picker.delegate = self
         presenter.present(picker, animated: true)
+    }
+
+    private func startWebAuthSession(
+        url: URL,
+        callbackScheme: String,
+        result: @escaping FlutterResult
+    ) {
+        if let existing = activeAuthSession {
+            existing.cancel()
+            activeAuthSession = nil
+            activeAuthSessionId = nil
+        }
+        if let previousResult = pendingAuthResult {
+            pendingAuthResult = nil
+            previousResult(
+                FlutterError(
+                    code: "CANCELLED",
+                    message: "Replaced by a new sign-in session",
+                    details: nil
+                )
+            )
+        }
+
+        let sessionId = UUID()
+        activeAuthSessionId = sessionId
+        pendingAuthResult = result
+
+        let session = ASWebAuthenticationSession(
+            url: url,
+            callbackURLScheme: callbackScheme
+        ) { [weak self] callbackURL, error in
+            Task { @MainActor in
+                guard let self, self.activeAuthSessionId == sessionId else { return }
+                self.activeAuthSessionId = nil
+                self.activeAuthSession = nil
+                guard let pending = self.pendingAuthResult else { return }
+                self.pendingAuthResult = nil
+
+                if let callbackURL {
+                    pending(callbackURL.absoluteString)
+                    return
+                }
+
+                if let authError = error as? ASWebAuthenticationSessionError,
+                   authError.code == .canceledLogin
+                {
+                    pending(
+                        FlutterError(
+                            code: "CANCELLED",
+                            message: "Google sign-in cancelled",
+                            details: nil
+                        )
+                    )
+                    return
+                }
+
+                pending(
+                    FlutterError(
+                        code: "AUTH_FAILED",
+                        message: error?.localizedDescription ?? "Unable to complete Google sign-in",
+                        details: nil
+                    )
+                )
+            }
+        }
+        session.presentationContextProvider = self
+        session.prefersEphemeralWebBrowserSession = false
+        activeAuthSession = session
+
+        if !session.start() {
+            activeAuthSessionId = nil
+            activeAuthSession = nil
+            let pending = pendingAuthResult
+            pendingAuthResult = nil
+            pending?(
+                FlutterError(
+                    code: "START_FAILED",
+                    message: "Unable to open Google sign-in sheet",
+                    details: nil
+                )
+            )
+        }
+    }
+}
+
+// MARK: - ASWebAuthenticationPresentationContextProviding
+
+extension TingPlatformBridge: ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWindow = scenes.first(where: { $0.activationState == .foregroundActive })?.keyWindow
+            ?? scenes.first?.keyWindow
+        {
+            return keyWindow
+        }
+        if let anyWindow = scenes.first?.windows.first {
+            return anyWindow
+        }
+        return ASPresentationAnchor()
     }
 }
 
