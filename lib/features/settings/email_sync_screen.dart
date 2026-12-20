@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme/ting_colors.dart';
 import '../../app/theme/ting_typography.dart';
 import '../../app/widgets/ting_primitives.dart';
+import '../ingestion/email_clients.dart';
 import '../ingestion/email_credentials_store.dart';
 import '../ingestion/email_ingestor.dart';
 import '../ingestion/email_models.dart';
@@ -87,11 +91,15 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
                     onTap: _busy ? null : _openImapSheet,
                     child: Row(
                       children: [
-                        Text(
-                          'Other provider',
-                          style: TingTypography.body(c.textSecondary),
+                        Expanded(
+                          child: Text(
+                            'Other provider',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TingTypography.body(c.textSecondary),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 12),
                         Text(
                           'Use IMAP',
                           style: TingTypography.body(
@@ -122,11 +130,15 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
                         : () => _openSyncIntervalSheet(syncIntervalMinutes),
                     child: Row(
                       children: [
-                        Text(
-                          'Sync Schedule',
-                          style: TingTypography.body(c.textSecondary),
+                        Expanded(
+                          child: Text(
+                            'Sync Schedule',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TingTypography.body(c.textSecondary),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 12),
                         Text(
                           EmailIngestor.formatSyncIntervalLabel(
                             syncIntervalMinutes,
@@ -306,91 +318,171 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
 
   Future<void> _openGmailConnectSheet() async {
     final store = ref.read(emailCredentialsStoreProvider);
-    final savedClientId = await store.readSavedGmailClientId();
-    if (!mounted) return;
-
-    if (savedClientId.isNotEmpty) {
-      await _runGmailConnect(savedClientId);
+    final compileTimeId = EmailCredentialsStore.compileTimeGmailClientId.trim();
+    if (compileTimeId.isNotEmpty) {
+      await _runGmailConnect(
+        compileTimeId,
+        clientSecret: EmailCredentialsStore.compileTimeGmailClientSecret.trim(),
+      );
       return;
     }
+
+    final savedClientId = await store.readSavedGmailClientId();
+    final savedClientSecret = await store.readSavedGmailClientSecret();
+    if (!mounted) return;
+
+    final isIos = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    var obscureSecret = true;
+    String? inlineError;
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => TingTextControllerHost(
-        initialTexts: const [''],
+        initialTexts: [savedClientId, savedClientSecret],
         builder: (ctx, controllers) {
-          final ctrl = controllers.first;
-          final c = ctx.tingColors;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              0,
-              20,
-              MediaQuery.of(ctx).viewInsets.bottom + 24,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const TingSheetHandle(),
-                Text(
-                  'Connect Gmail',
-                  style: TingTypography.screenTitle(c.textPrimary)
-                      .copyWith(fontSize: 18),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Enter your Google Desktop Client ID for read-only Gmail access, or use IMAP with a Google App Password.',
-                  style: TingTypography.caption(c.textMuted),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: ctrl,
-                  style: TingTypography.monoLog(c.textPrimary),
-                  decoration: const InputDecoration(
-                    hintText: 'xxxx.apps.googleusercontent.com',
+          final idCtrl = controllers[0];
+          final secretCtrl = controllers[1];
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+              return SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    0,
+                    20,
+                    MediaQuery.of(ctx).viewInsets.bottom + 24,
                   ),
-                ),
-                const SizedBox(height: 16),
-                TingPrimaryButton(
-                  label: 'Continue with Google',
-                  onPressed: () async {
-                    final id = ctrl.text.trim();
-                    if (id.isEmpty) return;
-                    Navigator.of(ctx).pop();
-                    await _runGmailConnect(id);
-                  },
-                ),
-                const SizedBox(height: 8),
-                Center(
-                  child: TextButton(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _openImapSheet();
-                    },
-                    child: Text(
-                      'Use Gmail App Password (IMAP) instead',
-                      style: TingTypography.caption(
-                        c.textSecondary,
-                        weight: FontWeight.w600,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const TingSheetHandle(),
+                      Text(
+                        'Connect Gmail',
+                        style: TingTypography.screenTitle(c.textPrimary)
+                            .copyWith(fontSize: 18),
                       ),
-                    ),
+                      const SizedBox(height: 6),
+                      Text(
+                        isIos
+                            ? 'Enter your Google iOS OAuth Client ID for read-only Gmail access, or use IMAP with a Google App Password.'
+                            : 'Enter your Google Desktop OAuth Client ID & Secret for read-only Gmail access, or use IMAP with a Google App Password.',
+                        style: TingTypography.caption(c.textMuted),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: idCtrl,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        style: TingTypography.monoLog(c.textPrimary),
+                        onChanged: (_) {
+                          if (inlineError != null) {
+                            setModalState(() => inlineError = null);
+                          }
+                        },
+                        decoration: const InputDecoration(
+                          hintText: 'xxxx.apps.googleusercontent.com',
+                        ),
+                      ),
+                      if (!isIos) ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: secretCtrl,
+                          obscureText: obscureSecret,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          style: TingTypography.monoLog(c.textPrimary),
+                          decoration: InputDecoration(
+                            hintText: 'Client Secret (optional)',
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                obscureSecret
+                                    ? LucideIcons.eye
+                                    : LucideIcons.eyeOff,
+                                size: 16,
+                                color: c.textMuted,
+                              ),
+                              onPressed: () => setModalState(
+                                () => obscureSecret = !obscureSecret,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (inlineError != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          inlineError!,
+                          style: TingTypography.caption(c.semanticDanger),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      TingPrimaryButton(
+                        label: 'Continue with Google',
+                        onPressed: () async {
+                          final id = idCtrl.text.trim();
+                          final secret = isIos ? '' : secretCtrl.text.trim();
+                          if (id.isEmpty) {
+                            setModalState(() {
+                              inlineError = isIos
+                                  ? 'Enter your Google iOS Client ID first, or use Gmail App Password (IMAP) below.'
+                                  : 'Enter your Google OAuth Client ID first, or use Gmail App Password (IMAP) below.';
+                            });
+                            return;
+                          }
+                          if (GmailRestClient.reversedClientIdScheme(id) ==
+                              null) {
+                            setModalState(() {
+                              inlineError =
+                                  'Client ID must end with .apps.googleusercontent.com';
+                            });
+                            return;
+                          }
+                          Navigator.of(ctx).pop();
+                          await _runGmailConnect(id, clientSecret: secret);
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      Center(
+                        child: TextButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _openImapSheet();
+                          },
+                          child: Text(
+                            'Use Gmail App Password (IMAP) instead',
+                            style: TingTypography.caption(
+                              c.textSecondary,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              );
+            },
           );
         },
       ),
     );
   }
 
-  Future<void> _runGmailConnect(String clientId) async {
+  Future<void> _runGmailConnect(
+    String clientId, {
+    String clientSecret = '',
+  }) async {
     setState(() => _busy = true);
     try {
-      final summary =
-          await ref.read(emailIngestorProvider).connectGmail(clientId: clientId);
+      final summary = await ref.read(emailIngestorProvider).connectGmail(
+            clientId: clientId,
+            clientSecret: clientSecret,
+          );
       ref.invalidate(emailAccountStateProvider);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -402,12 +494,23 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
           ),
         ),
       );
+    } on TimeoutException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Google sign-in timed out — please try again'),
+          ),
+        );
+      }
     } catch (err) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              err.toString().replaceFirst('Bad state: ', ''),
+              err
+                  .toString()
+                  .replaceFirst('Bad state: ', '')
+                  .replaceFirst('HttpException: ', ''),
             ),
           ),
         );
