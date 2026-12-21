@@ -1,6 +1,7 @@
 import '../models/domain_enums.dart';
 import '../models/raw_input.dart';
 import 'custom_parser_rule.dart';
+import 'owner_name_matcher.dart';
 
 /// Pure-Dart deterministic parser for Indonesian bank, digital bank, e-wallet,
 /// QRIS, and subscription transaction texts.
@@ -9,7 +10,15 @@ import 'custom_parser_rule.dart';
 /// - Zero Flutter UI, Drift, or platform imports.
 /// - Zero floating-point math for monetary values (strictly whole-integer IDR `int`).
 class TransactionParser {
-  const TransactionParser();
+  const TransactionParser({
+    this.ownerMatcher = const OwnerNameMatcher(),
+  });
+
+  final OwnerNameMatcher ownerMatcher;
+
+  static const String selfTransferIgnoredReason =
+      'Self-transfer between own accounts';
+  static const String defaultIncomingMerchant = 'Incoming Transfer';
 
   static final RegExp _otpRegex = RegExp(
     r'\b(otp|kode\s+verifikasi|verification\s+code|kode\s+rahasia|jangan\s+berikan|'
@@ -114,7 +123,7 @@ class TransactionParser {
     r'pembelian\s+(?:sebesar|berhasil)|'
     r'uang\s+keluar|uang\s+masuk|dana\s+masuk|dana\s+keluar|'
     r'transfer\s+(?:masuk|keluar|sebesar|berhasil|ke|dari)|'
-    r'kamu\s+bayar|kamu\s+kirim|kamu\s+menerima|tarik\s+tunai|'
+    r'kamu\s+(?:telah\s+|baru\s+saja\s+)?(?:bayar|membayar|kirim|mengirim(?:kan)?|menerima)|tarik\s+tunai|'
     r'top\s*up\s+.*(?:berhasil|sukses)|isi\s+saldo\s+.*(?:berhasil|sukses)|'
     r'cashback\s+(?:masuk|sebesar|berhasil)|refund|gaji|salary|payroll|'
     r'credited|debited|invoice\s+paid|thank\s+you\s+for\s+your\s+payment|'
@@ -153,13 +162,103 @@ class TransactionParser {
   );
 
   static final RegExp _expenseSignalRegex = RegExp(
-    r'\b(pembayaran|bayar|dibayar|pembelian|debit|autodebet|auto\s*debit|'
+    r'\b(pembayaran|bayar|membayar|dibayar|pembelian|debit|autodebet|auto\s*debit|'
     r'uang\s+keluar|dana\s+keluar|keluar\s+sebesar|transfer\s+ke|transfer\s+berhasil\s+ke|'
-    r'berhasil\s+transfer\s+ke|kirim\s+uang|berhasil\s+kirim|kamu\s+kirim|kamu\s+bayar|'
+    r'berhasil\s+transfer\s+ke|kirim\s+uang|mengirim(?:kan)?\s+(?:uang|dana)|berhasil\s+kirim|'
+    r'kamu\s+(?:telah\s+|baru\s+saja\s+)?(?:bayar|membayar|kirim|mengirim(?:kan)?)|'
     r'qris|tagihan|terpotong|tarik\s+tunai|charged|billed|paid|payment|receipt|'
     r'transaksi\s+sebesar|transaksi\s+qris|transaksi\s+rp|transaksi\s+idr|biaya\s+admin)\b',
     caseSensitive: false,
   );
+
+  /// Outgoing transfer/payment markers used to distinguish an outgoing self-transfer
+  /// on the user's own Email / Android Notification channel from an incoming alert.
+  static final RegExp _outgoingSelfAccountRegex = RegExp(
+    r'\b(pembayaran|bayar|membayar|dibayar|pembelian|debit|autodebet|auto\s*debit|'
+    r'uang\s+keluar|dana\s+keluar|keluar\s+sebesar|transfer\s+ke|transfer\s+berhasil\s+ke|'
+    r'berhasil\s+transfer\s+ke|transfer\s+sebesar|kirim\s+uang|mengirim(?:kan)?\s+(?:uang|dana)|'
+    r'berhasil\s+kirim|kamu\s+(?:telah\s+|baru\s+saja\s+)?(?:bayar|membayar|kirim|mengirim(?:kan)?|transfer)|'
+    r'terpotong|tarik\s+tunai|charged|billed|paid|payment)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _greetingLineRegex = RegExp(
+    r'^\s*(?:halo|hai|hello|hi|dear|yth\.?|selamat\s+(?:pagi|siang|sore|malam))\b.*$',
+    caseSensitive: false,
+    multiLine: true,
+  );
+
+  static final RegExp _recipientHeaderOnlyRegex = RegExp(
+    r'^\s*(?:nama\s+penerima|penerima|nama\s+tujuan|tujuan\s+transfer|rekening\s+tujuan|'
+    r'tujuan|ke|to|recipient(?:\s+name)?|beneficiary(?:\s+name)?)\s*[:\-]?\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _recipientInlineRegex = RegExp(
+    r'^\s*(?:(?:nama\s+penerima|penerima|nama\s+tujuan|tujuan\s+transfer|rekening\s+tujuan|'
+    r'tujuan|ke|to|recipient(?:\s+name)?|beneficiary(?:\s+name)?)\s*[:\-]\s*(.+?)|'
+    r'(?:nama\s+penerima|penerima|nama\s+tujuan|tujuan\s+transfer|rekening\s+tujuan|'
+    r'recipient\s+name|beneficiary\s+name)\s+(.+?)|'
+    r'(?:ke|to)\s+((?:[A-Za-z0-9.]+(?:\s+[A-Za-z0-9.]+){0,2}\s*[-–—|/]\s*)?[\d\s\-.*•xX/#]+))\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _senderHeaderOnlyRegex = RegExp(
+    r'^\s*(?:nama\s+pengirim|pengirim|sumber\s+dana|rekening\s+asal|dari|from|sender(?:\s+name)?)\s*[:\-]?\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _senderInlineRegex = RegExp(
+    r'^\s*(?:(?:nama\s+pengirim|pengirim|sumber\s+dana|rekening\s+asal|dari|from|sender(?:\s+name)?)\s*[:\-]\s*(.+?)|'
+    r'(?:nama\s+pengirim|pengirim|sumber\s+dana|rekening\s+asal|sender\s+name)\s+(.+?)|'
+    r'(?:dari|from)\s+((?:[A-Za-z0-9.]+(?:\s+[A-Za-z0-9.]+){0,2}\s*[-–—|/]\s*)?[\d\s\-.*•xX/#]+))\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _knownFieldHeaderRegex = RegExp(
+    r'^\s*(?:dari|ke|penerima|nama\s+penerima|pengirim|nama\s+pengirim|tujuan|nama\s+tujuan|'
+    r'sumber\s+dana|rekening\s+(?:asal|tujuan)|jumlah(?:\s+tip)?|nominal|total(?:\s+bayar|\s+transaksi)?|'
+    r'biaya(?:\s+admin|\s+transaksi)?|tanggal(?:\s+transaksi)?|waktu(?:\s+transaksi)?|'
+    r'status(?:\s+transaksi)?|nama\s+acquirer|lokasi\s+merchant|id\s+terminal|pan\s+nasabah|'
+    r'no\.?\s*ref(?:erensi)?|referensi|catatan|berita|keterangan|metode|bank(?:\s+tujuan)?|'
+    r'ringkasan\s+transaksi|rincian\s+transaksi|detail\s+transaksi)\b\s*[:\-]?\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _accountOrNumericLineRegex = RegExp(
+    r'^(?:[A-Za-z0-9.]+(?:\s+[A-Za-z0-9.]+){0,2}\s*[-–—|/]\s*)?[\d\s\-.*•xX/#]+$',
+  );
+
+  static const Set<String> _nonPersonCounterpartyTokens = {
+    'kantong',
+    'kantong utama',
+    'kantong bayar',
+    'kantong jajan',
+    'kantong nabung',
+    'rekening',
+    'rekening utama',
+    'rekening tabungan',
+    'bluaccount',
+    'saldo',
+    'tabungan',
+    'nabung',
+    'qris',
+    'virtual account',
+    'bca',
+    'mandiri',
+    'bri',
+    'bni',
+    'jago',
+    'bank jago',
+    'gopay',
+    'gojek',
+    'ovo',
+    'dana',
+    'shopeepay',
+    'seabank',
+    'jenius',
+    'blu',
+  };
 
   /// Matches currency-prefixed IDR tokens at a clean non-alphanumeric boundary:
   /// `Rp 50.000`, `Rp50.000,00`, `Rp. 1.250.000`, `IDR 150,000.00`, `IDR 45000`.
@@ -198,9 +297,15 @@ class TransactionParser {
   /// When [customRules] are supplied, enabled rules (sorted by descending
   /// priority) are evaluated immediately after strict OTP/news/pending/promo
   /// filtering and before built-in fallback templates.
+  ///
+  /// When [ownerProfile] is configured, structured Sender/Recipient fields are
+  /// evaluated against the owner's primary name and aliases to classify
+  /// incoming recipient transfers as `income` and ignore self-transfers between
+  /// the user's own accounts.
   ParseOutcome parse(
     RawInput input, {
     List<CustomParserRule> customRules = const [],
+    OwnerProfile ownerProfile = OwnerProfile.empty,
   }) {
     final text = input.rawText.trim();
     if (text.isEmpty) {
@@ -241,7 +346,12 @@ class TransactionParser {
     if (customRules.isNotEmpty) {
       final customOutcome = _tryCustomRules(input, text, customRules);
       if (customOutcome != null) {
-        return customOutcome;
+        return _applyOwnerRules(
+          outcome: customOutcome,
+          input: input,
+          text: text,
+          ownerProfile: ownerProfile,
+        );
       }
     }
 
@@ -279,12 +389,20 @@ class TransactionParser {
       type: type,
     );
 
+    final counterparties = extractCounterparties(text);
+    final structuredFallbackMerchant = type == TransactionType.income
+        ? (counterparties.sender ?? counterparties.recipient)
+        : counterparties.recipient;
+
     final merchant = _cleanMerchant(
-      templateMatch.merchant ?? _extractGenericMerchant(text, type) ?? normalizedSource,
+      templateMatch.merchant ??
+          structuredFallbackMerchant ??
+          _extractGenericMerchant(text, type) ??
+          normalizedSource,
       fallback: normalizedSource,
     );
 
-    return ParseSuccess(
+    final baseOutcome = ParseSuccess(
       ParsedTransaction(
         amount: amount,
         type: type,
@@ -295,6 +413,248 @@ class TransactionParser {
         matchedTemplate: templateMatch.templateName ?? 'generic_idr',
       ),
     );
+
+    return _applyOwnerRules(
+      outcome: baseOutcome,
+      input: input,
+      text: text,
+      ownerProfile: ownerProfile,
+      preExtractedCounterparties: counterparties,
+    );
+  }
+
+  /// Evaluates extracted Sender/Recipient fields against [ownerProfile] to:
+  /// 1. Ignore self-transfers between the user's own accounts.
+  /// 2. Flip incoming recipient receipts/transfers to `TransactionType.income`
+  ///    with the sender name (or `Incoming Transfer`) as `merchant`.
+  ParseOutcome _applyOwnerRules({
+    required ParseSuccess outcome,
+    required RawInput input,
+    required String text,
+    required OwnerProfile ownerProfile,
+    ({String? sender, String? recipient})? preExtractedCounterparties,
+  }) {
+    if (ownerProfile.isEmpty) return outcome;
+
+    final counterparties =
+        preExtractedCounterparties ?? extractCounterparties(text);
+    final sender = counterparties.sender;
+    final recipient = counterparties.recipient;
+
+    final senderMatchesOwner =
+        sender != null && ownerMatcher.matchesCounterparty(sender, ownerProfile);
+    if (senderMatchesOwner) {
+      return const ParseIgnored(selfTransferIgnoredReason);
+    }
+
+    final recipientMatchesOwner = recipient != null &&
+        ownerMatcher.matchesCounterparty(recipient, ownerProfile);
+    if (!recipientMatchesOwner) {
+      return outcome;
+    }
+
+    final namedSender = _isNamedPersonCounterparty(sender) ? sender!.trim() : null;
+    final hasIncomeSignal = _incomeSignalRegex.hasMatch(text);
+    final hasOutgoingSignal = _outgoingSelfAccountRegex.hasMatch(text);
+    final isOwnAccountChannel =
+        input.captureMethod == CaptureMethod.androidNotif ||
+        input.captureMethod == CaptureMethod.email;
+
+    // On the user's own Notification/Email channel, an outgoing alert with no
+    // non-owner sender (e.g. "BCA mobile: Transfer Rp 500.000 ke FATHAN berhasil"
+    // or Jago email "Kamu baru saja mengirimkan uang ... Ke: FATHAN") is a
+    // self-transfer to one of the user's own accounts -> ignore.
+    if (isOwnAccountChannel &&
+        namedSender == null &&
+        !hasIncomeSignal &&
+        hasOutgoingSignal) {
+      return const ParseIgnored(selfTransferIgnoredReason);
+    }
+
+    // Otherwise, someone else transferred money to the device owner -> income.
+    final resolvedMerchant = namedSender != null
+        ? _cleanMerchant(namedSender, fallback: defaultIncomingMerchant)
+        : defaultIncomingMerchant;
+    final tx = outcome.transaction;
+    return ParseSuccess(
+      ParsedTransaction(
+        amount: tx.amount,
+        type: TransactionType.income,
+        merchant: resolvedMerchant,
+        sourceApp: tx.sourceApp,
+        timestamp: tx.timestamp,
+        confidence: tx.confidence,
+        matchedTemplate: tx.matchedTemplate,
+      ),
+    );
+  }
+
+  /// Extracts structured Sender (`Dari`/`Pengirim`/`From`) and Recipient
+  /// (`Ke`/`Penerima`/`Tujuan`/`To`) fields while ignoring greeting lines
+  /// (`Halo ...`, `Hai ...`, `Yth. ...`).
+  ({String? sender, String? recipient}) extractCounterparties(String text) {
+    final withoutGreetings = text.replaceAll(_greetingLineRegex, '').trim();
+    if (withoutGreetings.isEmpty) {
+      return (sender: null, recipient: null);
+    }
+
+    final lines = withoutGreetings
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    String? sender;
+    String? recipient;
+
+    // Pass 1: Structured line-by-line & multiline fields (Jago, BCA, Mandiri, BRI, DANA OCR).
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+
+      if (recipient == null) {
+        if (_recipientHeaderOnlyRegex.hasMatch(line)) {
+          recipient = _pickFollowingCounterpartyLine(lines, i + 1);
+        } else {
+          final m = _recipientInlineRegex.firstMatch(line);
+          if (m != null) {
+            final rawVal = m.group(1) ?? m.group(2) ?? m.group(3) ?? '';
+            final candidate = _cleanCounterpartyField(rawVal);
+            if (_isUsableCounterpartyCandidate(candidate)) {
+              recipient = candidate;
+            } else if (_looksLikeAccountOnly(rawVal)) {
+              // e.g. BCA m-Transfer screenshot: `Ke 108223723991\nFATHAN ARIIQ RASBI YALIS`
+              recipient = _pickFollowingCounterpartyLine(lines, i + 1);
+            }
+          }
+        }
+      }
+
+      if (sender == null) {
+        if (_senderHeaderOnlyRegex.hasMatch(line)) {
+          sender = _pickFollowingCounterpartyLine(lines, i + 1);
+        } else {
+          final m = _senderInlineRegex.firstMatch(line);
+          if (m != null) {
+            final rawVal = m.group(1) ?? m.group(2) ?? m.group(3) ?? '';
+            final candidate = _cleanCounterpartyField(rawVal);
+            if (_isUsableCounterpartyCandidate(candidate)) {
+              sender = candidate;
+            } else if (_looksLikeAccountOnly(rawVal)) {
+              sender = _pickFollowingCounterpartyLine(lines, i + 1);
+            }
+          }
+        }
+      }
+    }
+
+    // Pass 2: Sentence-level extraction fallback for single-line notifications & SMS/emails.
+    recipient ??= _firstGroup(withoutGreetings, [
+      RegExp(
+        r'(?:membayar|bayar|mengirim(?:kan)?(?:\s+uang|\s+dana)?|kirim(?:\s+uang|\s+dana)?|'
+        r'transfer(?:\s+berhasil|\s+uang|\s+dana|\s+sebesar)?|pembayaran)(?:[^.\n]|\.(?=\d))*?\bke\s+'
+        r'(?:qris\s+|rekening\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:pakai|dari|berhasil|sukses|dengan|sebesar|rp|idr|via|melalui)\b|[.,\n(]|$)',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'\b(?:penerima|tujuan|recipient|beneficiary)\s*[:\-]\s*([A-Za-z0-9 &\-.]+?)(?=\s*//|[,\n|(]|$)',
+        caseSensitive: false,
+      ),
+    ]);
+
+    sender ??= _firstGroup(withoutGreetings, [
+      RegExp(
+        r'\b(?:pengirim|sender)\s*[:\-]\s*([A-Za-z0-9 &\-.]+?)(?=\s*//|[,\n|(]|$)',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'(?:uang\s+masuk|dana\s+masuk|transfer\s+masuk|transfer(?:\s+berhasil|\s+sebesar|\s+rp|\s+idr)?|'
+        r'diterima|menerima(?:\s+transfer|\s+dana|\s+uang)?|masuk(?:\s+sebesar|\s+ke\s+(?:[^.\n]|\.(?=\d))+?)?)(?:[^.\n]|\.(?=\d))*?\bdari\s+'
+        r'(?:rekening\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:ke|berhasil|sukses|sebesar|rp|idr|via|melalui)\b|\s*\(|[.,\n]|$)',
+        caseSensitive: false,
+      ),
+    ]);
+
+    final cleanedSender =
+        sender != null ? _cleanCounterpartyField(sender) : null;
+    final cleanedRecipient =
+        recipient != null ? _cleanCounterpartyField(recipient) : null;
+
+    return (
+      sender: _isUsableCounterpartyCandidate(cleanedSender) ? cleanedSender : null,
+      recipient: _isUsableCounterpartyCandidate(cleanedRecipient)
+          ? cleanedRecipient
+          : null,
+    );
+  }
+
+  String? _pickFollowingCounterpartyLine(List<String> lines, int startIndex) {
+    for (var offset = 0; offset < 2; offset++) {
+      final idx = startIndex + offset;
+      if (idx >= lines.length) return null;
+      final candidateLine = lines[idx];
+      if (_knownFieldHeaderRegex.hasMatch(candidateLine)) return null;
+      if (_currencyAmountRegex.hasMatch(candidateLine)) return null;
+      if (_looksLikeAccountOnly(candidateLine)) {
+        // Account number line (e.g. `108223723991` or `BCA - 123456789`):
+        // check the next line in case the person's name follows it.
+        continue;
+      }
+      final cleaned = _cleanCounterpartyField(candidateLine);
+      if (_isUsableCounterpartyCandidate(cleaned)) {
+        return cleaned;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  static String _cleanCounterpartyField(String raw) {
+    var out = raw.trim();
+    // Strip trailing inline currency/status clauses if present on the same line.
+    out = out.replaceFirst(
+      RegExp(
+        r'\s+(?:sebesar|berhasil|sukses|nominal|jumlah|rp\.?|idr)\b.*$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    // Strip emoji and surrounding punctuation.
+    out = out
+        .replaceAll(RegExp(r'[^\x20-\x7E]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'^[\-:•/,\s]+|[\-:•/,\s]+$'), '')
+        .trim();
+    return out;
+  }
+
+  static bool _looksLikeAccountOnly(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return false;
+    return _accountOrNumericLineRegex.hasMatch(trimmed) &&
+        RegExp(r'(?:\D*\d){4,}').hasMatch(trimmed);
+  }
+
+  static bool _isUsableCounterpartyCandidate(String? candidate) {
+    if (candidate == null) return false;
+    final trimmed = candidate.trim();
+    if (trimmed.length < 2) return false;
+    if (_knownFieldHeaderRegex.hasMatch(trimmed)) return false;
+    if (_looksLikeAccountOnly(trimmed)) return false;
+    if (_currencyAmountRegex.hasMatch(trimmed)) return false;
+    if (!RegExp(r'[A-Za-z]{2,}').hasMatch(trimmed)) return false;
+    final lower = trimmed.toLowerCase();
+    if (_nonPersonCounterpartyTokens.contains(lower)) return false;
+    return true;
+  }
+
+  static bool _isNamedPersonCounterparty(String? candidate) {
+    if (!_isUsableCounterpartyCandidate(candidate)) return false;
+    final lower = candidate!.trim().toLowerCase();
+    if (_nonPersonCounterpartyTokens.contains(lower)) return false;
+    // Reject obvious marketing/clause fragments with too many words.
+    final words = lower.split(RegExp(r'\s+'));
+    if (words.length > 6) return false;
+    return true;
   }
 
   ParseSuccess? _tryCustomRules(

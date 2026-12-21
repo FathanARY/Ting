@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ting/core/models/domain_enums.dart';
 import 'package:ting/core/models/raw_input.dart';
+import 'package:ting/core/parser/owner_name_matcher.dart';
 import 'package:ting/core/parser/transaction_parser.dart';
 
 void main() {
@@ -484,6 +485,214 @@ void main() {
       );
       expect(blurryOcr, isA<ParseFailed>());
       expect((blurryOcr as ParseFailed).reason, "Couldn't read amount");
+    });
+  });
+
+  group('Owner-Aware Recipient Income & Self-Transfer Detection', () {
+    const owner = OwnerProfile(
+      primaryName: 'Raka Pratama Putra Wijaya',
+      aliases: ['Raka P W'],
+    );
+
+    test('parses Bank Jago payment email to merchant as expense despite owner greeting', () {
+      const jagoEmail = '''
+Kamu telah membayar ke toko yuda putra, JTNNGR💸
+Halo RAKA PRATAMA PUTRA WIJAYA,
+Terima kasih sudah bertransaksi dengan Jago! Kamu baru saja mengirimkan uang, berikut rinciannya:
+Ringkasan transaksi
+Dari
+100012345678
+Ke
+toko yuda putra, JTNNGR
+9360091400000000001
+Jumlah
+Rp 53.000
+Tanggal Transaksi
+21 December 2026, 17:39 WIB
+Status Transaksi
+Berhasil
+Nama Acquirer
+GoPay
+Lokasi Merchant
+SUMEDANG
+Jumlah Tip
+Rp 0
+Enaknya pakai Jago, Atur Uang #SesuaiMaumu
+''';
+
+      final outcome = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText: jagoEmail,
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+        ownerProfile: owner,
+      );
+
+      expect(outcome, isA<ParseSuccess>());
+      final tx = (outcome as ParseSuccess).transaction;
+      expect(tx.amount, 53000);
+      expect(tx.type, TransactionType.expense);
+      expect(tx.sourceApp, 'Bank Jago');
+      expect(tx.merchant, 'toko yuda putra');
+    });
+
+    test('flips OCR/Share transfer receipt to income when recipient matches owner and uses sender as merchant', () {
+      const receiptWithSender = '''
+Transfer Berhasil
+Pengirim: BUDI SANTOSO
+Penerima: RAKA PRATAMA PUTRA WIJAYA
+Nominal: Rp 250.000
+''';
+
+      final outcome = parser.parse(
+        RawInput(
+          sourceApp: 'Unknown',
+          rawText: receiptWithSender,
+          timestamp: ts,
+          captureMethod: CaptureMethod.ocrShare,
+        ),
+        ownerProfile: owner,
+      );
+
+      expect(outcome, isA<ParseSuccess>());
+      final tx = (outcome as ParseSuccess).transaction;
+      expect(tx.amount, 250000);
+      expect(tx.type, TransactionType.income);
+      expect(tx.merchant, 'Budi Santoso');
+    });
+
+    test('flips BCA m-Transfer OCR screenshot without sender name to income with Incoming Transfer fallback', () {
+      const bcaOcrReceipt = '''
+m-Transfer
+BERHASIL
+21/12 17:40:12
+Ke 100012345678
+RAKA PRATAMA P
+Rp 175.000,00
+''';
+
+      final outcome = parser.parse(
+        RawInput(
+          sourceApp: 'Unknown',
+          rawText: bcaOcrReceipt,
+          timestamp: ts,
+          captureMethod: CaptureMethod.ocrShare,
+        ),
+        ownerProfile: owner,
+      );
+
+      expect(outcome, isA<ParseSuccess>());
+      final tx = (outcome as ParseSuccess).transaction;
+      expect(tx.amount, 175000);
+      expect(tx.type, TransactionType.income);
+      expect(tx.merchant, TransactionParser.defaultIncomingMerchant);
+    });
+
+    test('flips email/notif with explicit non-owner sender and owner recipient to income', () {
+      final outcome = parser.parse(
+        RawInput(
+          sourceApp: 'BCA',
+          rawText:
+              'BCA: Transfer berhasil sebesar Rp 300.000 dari SITI RAHMA ke RAKA PRATAMA PUTRA WIJAYA.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+        ownerProfile: owner,
+      );
+
+      expect(outcome, isA<ParseSuccess>());
+      final tx = (outcome as ParseSuccess).transaction;
+      expect(tx.amount, 300000);
+      expect(tx.type, TransactionType.income);
+      expect(tx.merchant, 'Siti Rahma');
+    });
+
+    test('ignores outgoing self-transfer on Email and Android Notification channels', () {
+      final bcaOutNotif = parser.parse(
+        RawInput(
+          sourceApp: 'BCA mobile',
+          rawText:
+              'BCA mobile: Transfer sebesar Rp 500.000 ke RAKA PRATAMA PUTRA WIJAYA berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+        ownerProfile: owner,
+      );
+      expect(bcaOutNotif, isA<ParseIgnored>());
+      expect(
+        (bcaOutNotif as ParseIgnored).reason,
+        TransactionParser.selfTransferIgnoredReason,
+      );
+
+      const jagoOutEmail = '''
+Kamu telah mengirim uang ke RAKA PRATAMA P
+Halo RAKA PRATAMA PUTRA WIJAYA,
+Ringkasan transaksi
+Dari
+100012345678
+Ke
+RAKA PRATAMA P
+014 - 1234567890
+Jumlah
+Rp 500.000
+Status Transaksi
+Berhasil
+''';
+      final jagoSelfOut = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText: jagoOutEmail,
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+        ownerProfile: owner,
+      );
+      expect(jagoSelfOut, isA<ParseIgnored>());
+      expect(
+        (jagoSelfOut as ParseIgnored).reason,
+        TransactionParser.selfTransferIgnoredReason,
+      );
+    });
+
+    test('ignores incoming side of self-transfer when sender matches owner (all channels)', () {
+      final jagoInNotif = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText:
+              'Jago: Uang masuk Rp 500.000 ke Kantong Utama dari RAKA PRATAMA PUTRA WIJAYA.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+        ownerProfile: owner,
+      );
+      expect(jagoInNotif, isA<ParseIgnored>());
+      expect(
+        (jagoInNotif as ParseIgnored).reason,
+        TransactionParser.selfTransferIgnoredReason,
+      );
+
+      const ocrSelfBoth = '''
+Transfer Berhasil
+Pengirim: RAKA P W
+Penerima: RAKA PRATAMA PUTRA WIJAYA
+Nominal Rp 500.000
+''';
+      final ocrSelf = parser.parse(
+        RawInput(
+          sourceApp: 'Unknown',
+          rawText: ocrSelfBoth,
+          timestamp: ts,
+          captureMethod: CaptureMethod.ocrShare,
+        ),
+        ownerProfile: owner,
+      );
+      expect(ocrSelf, isA<ParseIgnored>());
+      expect(
+        (ocrSelf as ParseIgnored).reason,
+        TransactionParser.selfTransferIgnoredReason,
+      );
     });
   });
 }
