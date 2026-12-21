@@ -1,12 +1,25 @@
 workflows:
-  ios-sidestore-ipa:
+  ios-sideload-ipa:
     name: Ting! iOS SideStore IPA
     max_build_duration: 45
     instance_type: mac_mini_m2
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+          include: true
     environment:
+      groups:
+        # Create an environment variable group named "github_release" in Codemagic UI
+        # containing GITHUB_TOKEN (GitHub Fine-Grained PAT with Contents: Read & write).
+        - github_release
       flutter: stable
       xcode: latest
       vars:
+        GITHUB_REPO: "FathanARY/TingApp"
+        # Optional: override target GitHub release tag (blank = CM_TAG or pubspec.yaml vX.Y.Z)
+        GITHUB_RELEASE_TAG: ""
         # Replace with your iCloud Shortcut URL anytime to enable 1-tap Back Tap setup
         IOS_SHORTCUT_URL: "shortcuts://create-shortcut"
     scripts:
@@ -36,5 +49,8 @@ workflows:
           rm -rf build/ipa/Payload/Runner.app/_CodeSignature
           (cd build/ipa && zip -r -y ../Ting-iOS-SideStore.ipa Payload)
           ls -lh build/Ting-iOS-SideStore.ipa
+      - name: Publish Ting-iOS-SideStore.ipa to GitHub Release
+        script: |
+          python3 ios/scripts/publish_github_release.py build/Ting-iOS-SideStore.ipa Ting-iOS-SideStore.ipa
     artifacts:
       - build/Ting-iOS-SideStore.ipa
