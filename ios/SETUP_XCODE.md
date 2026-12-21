@@ -6,11 +6,18 @@ All Swift source files, `ALTAppGroups` / dynamic App Groups resolution, URL sche
 
 ## Option 1 — Sideload with SideStore (No Mac Required)
 
-### 1A. Build via Codemagic (Recommended — 500 free macOS M2 min/month)
-1. Push this repository to GitHub (`git push origin main`).
-2. Sign in to [codemagic.io](https://codemagic.io) with GitHub → **Add application** → select `TingApp` → choose **Flutter App (via `codemagic.yaml`)**.
-3. Click **Start new build** → select branch `main` & workflow **`Ting! iOS SideStore IPA`**.
-4. Once finished, download **`Ting-iOS-SideStore.ipa`** from the **Artifacts** tab (directly on your iPhone in Safari or via PC) → open **SideStore** → tap **`+`** → install.
+### 1A. Build & Auto-Publish via Codemagic (Recommended — 500 free macOS M2 min/month)
+1. Sign in to [codemagic.io](https://codemagic.io) with GitHub → **Add application** → select `TingApp` → choose **Flutter App (via `codemagic.yaml`)**.
+2. *(One-time setup for automatic GitHub Release upload)*:
+   - Create a GitHub **Fine-Grained Personal Access Token** (`github.com/settings/tokens?type=beta`) scoped strictly to **`TingApp`** with **Repository permissions → Contents: Read and write**.
+   - In Codemagic → **App settings → Environment variables**, add:
+     - **Variable name:** `GITHUB_TOKEN`
+     - **Variable value:** your token (check **Secure**)
+     - **Group:** `github_release`
+3. Click **Start new build** → select branch `main` (or tag `v*`) & workflow **`Ting! iOS SideStore IPA`**.
+   - Codemagic builds `Ting-iOS-SideStore.ipa`, automatically uploads it to the matching GitHub Release (e.g., `v1.0.0` from `CM_TAG` or `pubspec.yaml`), and updates `SHA256SUMS.txt`.
+   - Future `v*` git tags also trigger Codemagic automatically!
+4. Download **`Ting-iOS-SideStore.ipa`** from [GitHub Releases](https://github.com/FathanARY/TingApp/releases/latest) (or Codemagic **Artifacts**) on your iPhone → open **SideStore** → tap **`+`** → install.
 
 ### 1B. Build via GitHub Actions
 1. Push this repository to GitHub (`git push origin main`).

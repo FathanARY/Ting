@@ -10,7 +10,7 @@ Capture bank notifications, transaction emails, QRIS receipts, and bank e-Statem
 
 [![Latest Release](https://img.shields.io/github/v/release/FathanARY/TingApp?label=Release&color=34D399&style=flat-square)](https://github.com/FathanARY/TingApp/releases/latest)
 [![Download Android APK](https://img.shields.io/badge/Android-Download_APK-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/FathanARY/TingApp/releases/latest)
-[![Android CI](https://img.shields.io/github/actions/workflow/status/FathanARY/TingApp/android-release-apk.yml?label=Android%20APK%20Build&style=flat-square)](https://github.com/FathanARY/TingApp/actions/workflows/android-release-apk.yml)
+[![iOS SideStore IPA](https://img.shields.io/badge/iOS-SideStore_IPA-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/FathanARY/TingApp/releases/latest)
 [![Flutter](https://img.shields.io/badge/Flutter-3.x%20%7C%20Material%203-02569B?style=flat-square&logo=flutter&logoColor=white)](https://flutter.dev)
 [![License: MIT](https://img.shields.io/github/license/FathanARY/TingApp?style=flat-square&color=blue)](LICENSE)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25_On--Device-14171A?style=flat-square)](#privacy--security)
@@ -40,9 +40,11 @@ Capture bank notifications, transaction emails, QRIS receipts, and bank e-Statem
 
 ### iOS (iOS 16.0+ — SideStore Sideload or Local Xcode)
 
-iOS builds are packaged as an unsigned SideStore `.ipa` via GitHub Actions and Codemagic, complete with **Email Auto-Sync**, **Apple Shortcuts / Back Tap OCR (`AppIntents`)**, **Share Sheet OCR**, and **Bulk e-Statement Import**.
+iOS releases are built on macOS M2 via **Codemagic** and published as an unsigned **`Ting-iOS-SideStore.ipa`** (complete with **Email Auto-Sync**, **Apple Shortcuts / Back Tap OCR (`AppIntents`)**, **Share Sheet OCR**, and **Bulk e-Statement Import**).
 
-See **[ios/SETUP_XCODE.md](ios/SETUP_XCODE.md)** for step-by-step SideStore (no Mac required) and Xcode installation instructions.
+1. Download **`Ting-iOS-SideStore.ipa`** from [GitHub Releases](https://github.com/FathanARY/TingApp/releases/latest) onto your iPhone.
+2. Open **SideStore** (or AltStore) → tap **`+`** → select `Ting-iOS-SideStore.ipa`. SideStore automatically re-signs the app and rewrites `ALTAppGroups` using **1 App ID** (no Mac required).
+3. *(Optional)* Follow **[ios/SETUP_XCODE.md](ios/SETUP_XCODE.md)** to set up the 30-second **Back Tap OCR Shortcut**, configure automated Codemagic → GitHub Release builds, or build locally in Xcode.
 
 ---
 
