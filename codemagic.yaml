@@ -18,8 +18,6 @@ workflows:
       xcode: latest
       vars:
         GITHUB_REPO: "FathanARY/TingApp"
-        # Optional: override target GitHub release tag (blank = CM_TAG or pubspec.yaml vX.Y.Z)
-        GITHUB_RELEASE_TAG: ""
         # Replace with your iCloud Shortcut URL anytime to enable 1-tap Back Tap setup
         IOS_SHORTCUT_URL: "shortcuts://create-shortcut"
     scripts:
