@@ -10,6 +10,7 @@ import '../../core/database/ting_database.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/services/ingestion_pipeline.dart';
+import '../../core/services/transaction_alert_service.dart';
 import 'android_notif_catalog.dart';
 
 /// Raw pending notification row drained from Android's `ting_native_queue.db`.
@@ -223,11 +224,13 @@ class AndroidNotifBridge {
     required TingDatabase database,
     required this.pipeline,
     required this.channel,
+    this.alertService,
   }) : _db = database;
 
   final TingDatabase _db;
   final IngestionPipeline pipeline;
   final AndroidNotifChannel channel;
+  final TransactionAlertService? alertService;
 
   bool _initialized = false;
   bool _isDraining = false;
@@ -274,6 +277,7 @@ class AndroidNotifBridge {
     var duplicates = 0;
     var ignored = 0;
     var failed = 0;
+    final newlyCaptured = <CapturedTransactionAlert>[];
 
     try {
       final customApps = await loadCustomApps();
@@ -311,6 +315,19 @@ class AndroidNotifBridge {
           switch (result.status) {
             case RawLogStatus.parsed:
               parsed++;
+              final tx = result.transaction;
+              if (tx != null && result.transactionId != null) {
+                newlyCaptured.add(
+                  CapturedTransactionAlert(
+                    transactionId: result.transactionId!,
+                    amount: tx.amount,
+                    type: tx.type,
+                    merchant: tx.merchant,
+                    sourceApp: tx.sourceApp,
+                    captureMethod: CaptureMethod.androidNotif,
+                  ),
+                );
+              }
             case RawLogStatus.duplicate:
               duplicates++;
             case RawLogStatus.ignored:
@@ -325,6 +342,10 @@ class AndroidNotifBridge {
           await channel.acknowledgeNotifications(committedIds);
         }
       } while (_drainRequestedAgain);
+
+      if (newlyCaptured.isNotEmpty) {
+        await alertService?.notifyCaptured(newlyCaptured);
+      }
     } finally {
       _isDraining = false;
     }
@@ -478,6 +499,7 @@ final androidNotifBridgeProvider = Provider<AndroidNotifBridge>((ref) {
     database: ref.watch(databaseProvider),
     pipeline: ref.watch(ingestionPipelineProvider),
     channel: ref.watch(androidNotifChannelProvider),
+    alertService: ref.watch(transactionAlertServiceProvider),
   );
   ref.onDispose(bridge.dispose);
   return bridge;

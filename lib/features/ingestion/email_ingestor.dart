@@ -9,6 +9,8 @@ import '../../core/models/raw_input.dart';
 import '../../core/parser/email_html_cleaner.dart';
 import '../../core/services/background_worker.dart';
 import '../../core/services/ingestion_pipeline.dart';
+import '../../core/services/reminder_service.dart';
+import '../../core/services/transaction_alert_service.dart';
 import 'email_clients.dart';
 import 'email_credentials_store.dart';
 import 'email_models.dart';
@@ -26,6 +28,7 @@ class EmailIngestor {
     required TingDatabase database,
     required this.pipeline,
     required this.credentialsStore,
+    this.alertService,
     EmailClientFactory? clientFactory,
   })  : _db = database,
         _clientFactory = clientFactory ?? _defaultClientFactory;
@@ -33,6 +36,7 @@ class EmailIngestor {
   final TingDatabase _db;
   final IngestionPipeline pipeline;
   final EmailCredentialsStore credentialsStore;
+  final TransactionAlertService? alertService;
   final EmailClientFactory _clientFactory;
 
   static const Duration foregroundThrottle = Duration(minutes: 5);
@@ -303,6 +307,7 @@ class EmailIngestor {
       var duplicates = 0;
       var ignored = 0;
       var failed = 0;
+      final newlyCaptured = <CapturedTransactionAlert>[];
 
       // Ingest oldest -> newest for deterministic Tier-2 enrichment order.
       final ordered = List<FetchedEmailMessage>.from(fetched)
@@ -334,6 +339,19 @@ class EmailIngestor {
         switch (res.status) {
           case RawLogStatus.parsed:
             parsed++;
+            final tx = res.transaction;
+            if (tx != null && res.transactionId != null) {
+              newlyCaptured.add(
+                CapturedTransactionAlert(
+                  transactionId: res.transactionId!,
+                  amount: tx.amount,
+                  type: tx.type,
+                  merchant: tx.merchant,
+                  sourceApp: tx.sourceApp,
+                  captureMethod: CaptureMethod.email,
+                ),
+              );
+            }
           case RawLogStatus.duplicate:
             duplicates++;
           case RawLogStatus.ignored:
@@ -342,6 +360,10 @@ class EmailIngestor {
           case RawLogStatus.pending:
             failed++;
         }
+      }
+
+      if (newlyCaptured.isNotEmpty) {
+        await alertService?.notifyCaptured(newlyCaptured);
       }
 
       await _db.setConfig(
@@ -370,10 +392,15 @@ class EmailIngestor {
   static Future<void> runBackgroundSync() async {
     final db = TingDatabase();
     try {
+      final alertService = TransactionAlertService(
+        database: db,
+        dispatcher: FlutterLocalReminderDispatcher(),
+      );
       final ingestor = EmailIngestor(
         database: db,
         pipeline: IngestionPipeline(database: db),
         credentialsStore: EmailCredentialsStore(),
+        alertService: alertService,
       );
       await ingestor.syncNow();
     } finally {
@@ -397,6 +424,7 @@ final emailIngestorProvider = Provider<EmailIngestor>((ref) {
     database: ref.watch(databaseProvider),
     pipeline: ref.watch(ingestionPipelineProvider),
     credentialsStore: ref.watch(emailCredentialsStoreProvider),
+    alertService: ref.watch(transactionAlertServiceProvider),
   );
 });
 

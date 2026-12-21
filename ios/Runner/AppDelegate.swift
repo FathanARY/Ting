@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 import workmanager_apple
 
 @main
@@ -8,6 +9,9 @@ import workmanager_apple
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        // Enable foreground presentation for local notifications (transaction alerts & bill reminders).
+        UNUserNotificationCenter.current().delegate = self as UNUserNotificationCenterDelegate
+
         // iOS strictly requires all BGTaskScheduler launch handlers to be registered
         // BEFORE application(_:didFinishLaunchingWithOptions:) returns. Under UIScene,
         // Flutter registers plugins later during scene connection, so registering here

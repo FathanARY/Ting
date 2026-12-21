@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/services/ingestion_pipeline.dart';
+import '../../core/services/transaction_alert_service.dart';
 import 'share_ocr_ingestor.dart';
 
 /// Queued item drained from iOS App Group `group.com.ting.app` (`pending_ios_inputs.json`).
@@ -168,11 +169,13 @@ class IosShortcutBridge {
     required this.pipeline,
     required this.ocrIngestor,
     required this.channel,
+    this.alertService,
   });
 
   final IngestionPipeline pipeline;
   final ShareOcrIngestor ocrIngestor;
   final IosShortcutChannel channel;
+  final TransactionAlertService? alertService;
 
   /// Optional compile-time iCloud Shortcut link supplied via
   /// `--dart-define=IOS_SHORTCUT_URL=https://www.icloud.com/shortcuts/...`.
@@ -223,6 +226,7 @@ class IosShortcutBridge {
     var duplicates = 0;
     var needsReview = 0;
     var ignored = 0;
+    final newlyCaptured = <CapturedTransactionAlert>[];
 
     try {
       do {
@@ -240,14 +244,30 @@ class IosShortcutBridge {
           if (row.imagePath != null && row.imagePath!.isNotEmpty) {
             final path = row.imagePath!;
             final outcome = path.toLowerCase().endsWith('.pdf')
-                ? await ocrIngestor.processPdfFile(path)
-                : await ocrIngestor.processImageFile(path, timestamp: ts);
+                ? await ocrIngestor.processPdfFile(path, notifyAlert: false)
+                : await ocrIngestor.processImageFile(
+                    path,
+                    timestamp: ts,
+                    notifyAlert: false,
+                  );
             committedIds.add(row.id);
             processed++;
             switch (outcome.kind) {
               case ShareOcrOutcomeKind.saved:
               case ShareOcrOutcomeKind.savedPartial:
                 parsed++;
+                if (outcome.transactionId != null && outcome.amount > 0) {
+                  newlyCaptured.add(
+                    CapturedTransactionAlert(
+                      transactionId: outcome.transactionId!,
+                      amount: outcome.amount,
+                      type: outcome.type,
+                      merchant: outcome.merchant,
+                      sourceApp: outcome.sourceApp,
+                      captureMethod: CaptureMethod.iosShortcut,
+                    ),
+                  );
+                }
               case ShareOcrOutcomeKind.duplicate:
                 duplicates++;
               case ShareOcrOutcomeKind.needsReview:
@@ -272,6 +292,19 @@ class IosShortcutBridge {
             switch (result.status) {
               case RawLogStatus.parsed:
                 parsed++;
+                final tx = result.transaction;
+                if (tx != null && result.transactionId != null) {
+                  newlyCaptured.add(
+                    CapturedTransactionAlert(
+                      transactionId: result.transactionId!,
+                      amount: tx.amount,
+                      type: tx.type,
+                      merchant: tx.merchant,
+                      sourceApp: tx.sourceApp,
+                      captureMethod: method,
+                    ),
+                  );
+                }
               case RawLogStatus.duplicate:
                 duplicates++;
               case RawLogStatus.ignored:
@@ -289,6 +322,10 @@ class IosShortcutBridge {
           await channel.acknowledgeIosInputs(committedIds);
         }
       } while (_drainRequestedAgain);
+
+      if (newlyCaptured.isNotEmpty) {
+        await alertService?.notifyCaptured(newlyCaptured);
+      }
     } finally {
       _isDraining = false;
     }
@@ -312,6 +349,7 @@ final iosShortcutBridgeProvider = Provider<IosShortcutBridge>((ref) {
     pipeline: ref.watch(ingestionPipelineProvider),
     ocrIngestor: ref.watch(shareOcrIngestorProvider),
     channel: ref.watch(iosShortcutChannelProvider),
+    alertService: ref.watch(transactionAlertServiceProvider),
   );
   ref.onDispose(bridge.dispose);
   return bridge;

@@ -22,6 +22,7 @@ class AppConfigKeys {
   static const String monthlyBudgetIdr = 'monthly_budget_idr';
   static const String themeMode = 'theme_mode'; // 'dark' | 'light' | 'system'
   static const String reminderTime = 'reminder_time'; // e.g. '09:00'
+  static const String transactionAlertsEnabled = 'transaction_alerts_enabled'; // 'true' | 'false'
   static const String androidPkgWhitelist = 'android_pkg_whitelist';
   static const String androidCustomApps = 'android_custom_apps';
   static const String emailSenderWhitelist = 'email_sender_whitelist';
@@ -212,6 +213,11 @@ class DefaultSeeds {
         AppConfigsCompanion.insert(
           key: AppConfigKeys.reminderTime,
           value: '09:00',
+          updatedAt: nowMs,
+        ),
+        AppConfigsCompanion.insert(
+          key: AppConfigKeys.transactionAlertsEnabled,
+          value: 'true',
           updatedAt: nowMs,
         ),
       ];

@@ -23,6 +23,7 @@ class _FakeReminderDispatcher implements LocalReminderDispatcher {
     required String title,
     required String body,
     String? payload,
+    NotificationChannelKind channel = NotificationChannelKind.billReminders,
   }) async {
     sent.add((id: id, title: title, body: body));
   }

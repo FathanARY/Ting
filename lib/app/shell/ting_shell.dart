@@ -9,6 +9,7 @@ import '../../core/database/database_provider.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/services/background_worker.dart';
 import '../../core/services/reminder_service.dart';
+import '../../core/services/transaction_alert_service.dart';
 import '../../core/utils/idr_formatter.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/ingestion/android_notif_bridge.dart';
@@ -47,6 +48,7 @@ class _TingShellState extends ConsumerState<TingShell>
       ref.read(iosShortcutBridgeProvider).initialize();
       final reminders = ref.read(reminderServiceProvider);
       await reminders.initialize();
+      await ref.read(transactionAlertServiceProvider).ensurePermissionsIfEnabled();
       final reminderTime =
           await ref.read(databaseProvider).getConfig('reminder_time') ?? '09:00';
       await BackgroundWorker.scheduleDailyReminders(reminderTime);

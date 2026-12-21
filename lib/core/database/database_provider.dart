@@ -43,6 +43,13 @@ final reminderTimeConfigProvider = StreamProvider<String>((ref) {
       .map((val) => (val == null || val.trim().isEmpty) ? '09:00' : val.trim());
 });
 
+final transactionAlertsEnabledProvider = StreamProvider<bool>((ref) {
+  return ref
+      .watch(databaseProvider)
+      .watchConfig(AppConfigKeys.transactionAlertsEnabled)
+      .map((val) => val == null || val.trim().isEmpty || val.trim() != 'false');
+});
+
 final monthlyBudgetIdrProvider = StreamProvider<int>((ref) {
   return ref
       .watch(databaseProvider)

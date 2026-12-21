@@ -19,6 +19,7 @@ class IngestionResult {
     required this.rawLogId,
     required this.status,
     this.transactionId,
+    this.transaction,
     this.linkedSubscriptionId,
     this.errorReason,
     this.wasTier2Merged = false,
@@ -27,6 +28,7 @@ class IngestionResult {
   final String rawLogId;
   final RawLogStatus status;
   final String? transactionId;
+  final ParsedTransaction? transaction;
   final String? linkedSubscriptionId;
   final String? errorReason;
   final bool wasTier2Merged;
@@ -357,6 +359,7 @@ class IngestionPipeline {
           rawLogId: rawLogId,
           status: RawLogStatus.parsed,
           transactionId: txId,
+          transaction: transaction,
           linkedSubscriptionId: matchedSub?.id,
         );
     }

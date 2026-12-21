@@ -10,7 +10,13 @@ import '../models/domain_enums.dart';
 import '../parser/subscription_matcher.dart';
 import '../utils/idr_formatter.dart';
 
-/// Thin notification dispatch interface so [ReminderService] stays unit-testable.
+enum NotificationChannelKind {
+  billReminders,
+  transactionAlerts,
+}
+
+/// Thin notification dispatch interface so [ReminderService] and
+/// [TransactionAlertService] stay unit-testable.
 abstract class LocalReminderDispatcher {
   Future<void> initialize();
   Future<void> requestPermissions();
@@ -19,6 +25,7 @@ abstract class LocalReminderDispatcher {
     required String title,
     required String body,
     String? payload,
+    NotificationChannelKind channel = NotificationChannelKind.billReminders,
   });
 }
 
@@ -33,6 +40,11 @@ class FlutterLocalReminderDispatcher implements LocalReminderDispatcher {
   static const String channelName = 'Bill Reminders';
   static const String channelDescription =
       'Upcoming and due-today recurring subscription reminders';
+
+  static const String txAlertsChannelId = 'ting_transaction_alerts';
+  static const String txAlertsChannelName = 'Transaction Alerts';
+  static const String txAlertsChannelDescription =
+      'Instant local alerts when expenses or income are captured automatically';
 
   bool get _isMobile =>
       !kIsWeb &&
@@ -86,20 +98,38 @@ class FlutterLocalReminderDispatcher implements LocalReminderDispatcher {
     required String title,
     required String body,
     String? payload,
+    NotificationChannelKind channel = NotificationChannelKind.billReminders,
   }) async {
     if (!_isMobile) return;
     try {
       await initialize();
       if (!_initialized) return;
-      const details = NotificationDetails(
-        android: AndroidNotificationDetails(
-          channelId,
-          channelName,
-          channelDescription: channelDescription,
-          importance: Importance.defaultImportance,
-          priority: Priority.defaultPriority,
-        ),
-        iOS: DarwinNotificationDetails(),
+      final androidDetails = switch (channel) {
+        NotificationChannelKind.billReminders => const AndroidNotificationDetails(
+            channelId,
+            channelName,
+            channelDescription: channelDescription,
+            importance: Importance.defaultImportance,
+            priority: Priority.defaultPriority,
+          ),
+        NotificationChannelKind.transactionAlerts =>
+          const AndroidNotificationDetails(
+            txAlertsChannelId,
+            txAlertsChannelName,
+            channelDescription: txAlertsChannelDescription,
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+      };
+      const darwinDetails = DarwinNotificationDetails(
+        presentAlert: true,
+        presentBanner: true,
+        presentList: true,
+        presentSound: true,
+      );
+      final details = NotificationDetails(
+        android: androidDetails,
+        iOS: darwinDetails,
       );
       await _plugin.show(
         id: id,

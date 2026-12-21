@@ -12,6 +12,7 @@ import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/parser/transaction_parser.dart';
 import '../../core/services/ingestion_pipeline.dart';
+import '../../core/services/transaction_alert_service.dart';
 
 /// Thin OCR abstraction over `google_mlkit_text_recognition` for deterministic tests.
 abstract class ReceiptTextRecognizer {
@@ -134,12 +135,14 @@ class ShareOcrIngestor {
     required this.pipeline,
     required this.recognizer,
     required this.platformHelper,
+    this.alertService,
   }) : _db = database;
 
   final TingDatabase _db;
   final IngestionPipeline pipeline;
   final ReceiptTextRecognizer recognizer;
   final ReceiptPlatformHelper platformHelper;
+  final TransactionAlertService? alertService;
 
   static const Set<String> _genericMerchants = {
     'transaction',
@@ -189,7 +192,10 @@ class ShareOcrIngestor {
   }
 
   /// Rasterizes page 1 of a PDF receipt on-device and runs ML Kit OCR on it.
-  Future<ShareOcrOutcome> processPdfFile(String pdfPath) async {
+  Future<ShareOcrOutcome> processPdfFile(
+    String pdfPath, {
+    bool notifyAlert = true,
+  }) async {
     final rasterizedPng = await platformHelper.rasterizePdfFirstPage(pdfPath);
     if (rasterizedPng == null || rasterizedPng.isEmpty) {
       return const ShareOcrOutcome(
@@ -197,7 +203,7 @@ class ShareOcrIngestor {
         message: 'Could not read PDF receipt — enter details manually',
       );
     }
-    return processImageFile(rasterizedPng);
+    return processImageFile(rasterizedPng, notifyAlert: notifyAlert);
   }
 
   /// Runs on-device ML Kit text recognition on an image file and passes the
@@ -205,6 +211,7 @@ class ShareOcrIngestor {
   Future<ShareOcrOutcome> processImageFile(
     String imagePath, {
     DateTime? timestamp,
+    bool notifyAlert = true,
   }) async {
     final recognizedText = await recognizer.recognizeFromImagePath(imagePath);
     if (recognizedText.trim().isEmpty) {
@@ -213,7 +220,11 @@ class ShareOcrIngestor {
         message: 'No readable text found on receipt',
       );
     }
-    return processRawText(recognizedText, timestamp: timestamp);
+    return processRawText(
+      recognizedText,
+      timestamp: timestamp,
+      notifyAlert: notifyAlert,
+    );
   }
 
   /// Feeds OCR or shared plain text into `IngestionPipeline` and determines
@@ -221,6 +232,7 @@ class ShareOcrIngestor {
   Future<ShareOcrOutcome> processRawText(
     String rawText, {
     DateTime? timestamp,
+    bool notifyAlert = true,
   }) async {
     final cleaned = rawText.trim();
     if (cleaned.isEmpty) {
@@ -248,6 +260,18 @@ class ShareOcrIngestor {
             : TransactionType.expense;
         final isConfident =
             amount > 0 && !_genericMerchants.contains(merchant.toLowerCase());
+        if (notifyAlert && amount > 0 && result.transactionId != null) {
+          await alertService?.notifyCaptured([
+            CapturedTransactionAlert(
+              transactionId: result.transactionId!,
+              amount: amount,
+              type: type,
+              merchant: merchant,
+              sourceApp: sourceApp,
+              captureMethod: CaptureMethod.ocrShare,
+            ),
+          ]);
+        }
         return ShareOcrOutcome(
           kind: isConfident
               ? ShareOcrOutcomeKind.saved
@@ -314,5 +338,6 @@ final shareOcrIngestorProvider = Provider<ShareOcrIngestor>((ref) {
     pipeline: ref.watch(ingestionPipelineProvider),
     recognizer: ref.watch(receiptTextRecognizerProvider),
     platformHelper: ref.watch(receiptPlatformHelperProvider),
+    alertService: ref.watch(transactionAlertServiceProvider),
   );
 });

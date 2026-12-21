@@ -14,6 +14,7 @@ import '../../core/services/background_worker.dart';
 import '../../core/services/custom_parser_service.dart';
 import '../../core/services/ingestion_pipeline.dart';
 import '../../core/services/sample_data_service.dart';
+import '../../core/services/transaction_alert_service.dart';
 import '../../core/utils/idr_formatter.dart';
 import '../categories/categories_rules_screen.dart';
 import '../ingestion/android_notif_bridge.dart';
@@ -39,6 +40,8 @@ class SettingsScreen extends ConsumerWidget {
     final budget = ref.watch(monthlyBudgetIdrProvider).valueOrNull ?? 0;
     final reminderTime =
         ref.watch(reminderTimeConfigProvider).valueOrNull ?? '09:00';
+    final txAlertsEnabled =
+        ref.watch(transactionAlertsEnabledProvider).valueOrNull ?? true;
     final themeMode =
         ref.watch(themeModeConfigProvider).valueOrNull ?? ThemeMode.dark;
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
@@ -194,6 +197,28 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                   ),
                   onTap: () => _pickReminderTime(context, ref, reminderTime),
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
+                  icon: LucideIcons.bellRing,
+                  title: 'Transaction Alerts',
+                  subtitle: 'Notify on new expense or income',
+                  showChevron: false,
+                  trailing: Switch(
+                    value: txAlertsEnabled,
+                    onChanged: (enabled) => ref
+                        .read(transactionAlertServiceProvider)
+                        .setEnabled(enabled),
+                    activeTrackColor: c.semanticSafe,
+                    activeThumbColor: const Color(0xFFF4F6F8),
+                    inactiveTrackColor: c.surfaceElevated,
+                    inactiveThumbColor: c.textMuted,
+                    trackOutlineColor:
+                        const WidgetStatePropertyAll(Colors.transparent),
+                  ),
+                  onTap: () => ref
+                      .read(transactionAlertServiceProvider)
+                      .setEnabled(!txAlertsEnabled),
                 ),
               ],
             ),
