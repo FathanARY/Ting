@@ -24,6 +24,24 @@ void main() {
           'myBCA: Pembayaran QRIS sebesar Rp 38.000 di FORE COFFEE SUDIRMAN berhasil. Sisa saldo Rp 4.120.000.';
       expect(parser.extractAmountIdr(msg), 38000);
     });
+
+    test('enforces word boundaries and rejects news scale/FX rate figures', () {
+      expect(parser.extractAmountIdr('Tech Corp 2026 Annual Report'), isNull);
+      expect(parser.extractAmountIdr('Order ref grp12345 shipped'), isNull);
+      expect(parser.extractAmountIdr('Android 15 update available'), isNull);
+      expect(parser.extractAmountIdr('Korupsi Rp 271 triliun di sektor tambang'), isNull);
+      expect(parser.extractAmountIdr('Subsidi Rp 1,5 juta untuk pekerja'), isNull);
+      expect(parser.extractAmountIdr('Kurs hari ini Rp 16.250/USD'), isNull);
+      expect(parser.extractAmountIdr('Harga emas Rp 1.540.000 per gram'), isNull);
+      expect(parser.extractAmountIdr('Belanja minimal Rp 100.000 dapat kupon'), isNull);
+      // Real subscription receipt with `/bulan` must still extract cleanly
+      expect(
+        parser.extractAmountIdr(
+          'Spotify Premium — Pembayaran Rp 54.990/bulan berhasil.',
+        ),
+        54990,
+      );
+    });
   });
 
   group('Priority Banks: BCA / myBCA & blu by BCA Digital', () {
@@ -340,6 +358,107 @@ void main() {
         );
         expect(outcome, isA<ParseIgnored>(), reason: 'Should ignore: $msg');
       }
+    });
+
+    test('ignores Google Alerts, news digests, newsletters, security alerts, and unconfirmed Rp mentions',
+        () {
+      final nonTxEmails = [
+        'Google Alert - Ekonomi Indonesia\nHarga emas Antam hari ini naik Rp 1.540.000 per gram. See more results | Edit this alert',
+        'Google Alerts: Pembayaran subsidi Rp 500.000 berhasil dicairkan pemerintah. Read more',
+        'Berita Hari Ini: IHSG menguat, rupiah di Rp 16.200/USD. Baca selengkapnya di situs kami.',
+        'Tips Finansial Bank Jago: Cara menyisihkan Rp 500.000 per bulan untuk dana darurat.',
+        'Security alert: New sign-in on iPhone 16 Pro. If this was not you, reset password.',
+        'Apple Corp 2026 Developer Newsletter — Terima kasih sudah bergabung!',
+        'Info harga menu baru Fore Coffee Rp 39.000 mulai besok di seluruh outlet.',
+        'Penawaran spesial: Bunga hingga 7% dengan saldo minimal Rp 100.000. Syarat dan ketentuan berlaku.',
+      ];
+
+      for (final msg in nonTxEmails) {
+        final outcome = parser.parse(
+          RawInput(
+            sourceApp: 'Google',
+            rawText: msg,
+            timestamp: ts,
+            captureMethod: CaptureMethod.email,
+          ),
+        );
+        expect(
+          outcome,
+          isA<ParseIgnored>(),
+          reason: 'News/non-tx email must be ignored: $msg',
+        );
+      }
+    });
+
+    test('ignores pending unpaid bills, due reminders, and failed/cancelled transactions',
+        () {
+      final pendingOrFailed = [
+        'Tokopedia: Menunggu pembayaran sebesar Rp 249.000. Selesaikan pembayaran sebelum 23:59.',
+        'BCA: Virtual Account berhasil dibuat untuk pembayaran Rp 150.000. Bayar sebelum besok.',
+        'Biznet: Pengingat tagihan Rp 375.000 akan jatuh tempo dalam 3 hari.',
+        'Spotify: Your subscription will be charged IDR 54,990 on 25 Dec 2026.',
+        'BCA: Pembayaran QRIS sebesar Rp 45.000 gagal karena saldo tidak cukup.',
+        'ShopeePay: Transaksi sebesar Rp 89.000 dibatalkan oleh sistem.',
+        'Netflix: Payment failed for IDR 120,000. Please update your payment method.',
+      ];
+
+      for (final msg in pendingOrFailed) {
+        final outcome = parser.parse(
+          RawInput(
+            sourceApp: 'Tokopedia',
+            rawText: msg,
+            timestamp: ts,
+            captureMethod: CaptureMethod.email,
+          ),
+        );
+        expect(
+          outcome,
+          isA<ParseIgnored>(),
+          reason: 'Pending/failed tx must be ignored: $msg',
+        );
+      }
+    });
+
+    test('preserves genuine paid receipts with renewal/help footers and concise OCR receipts',
+        () {
+      // Paid receipt with future renewal footer
+      final appleReceipt = parser.parse(
+        RawInput(
+          sourceApp: 'Apple',
+          rawText:
+              'Your receipt from Apple: iCloud+ 200GB — IDR 45,000.00 billed. Your subscription will automatically renew on 21 Jan 2027.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      );
+      expect(appleReceipt, isA<ParseSuccess>());
+      expect((appleReceipt as ParseSuccess).transaction.amount, 45000);
+
+      // Paid bank email with conditional "jika transaksi gagal" support footer
+      final jagoReceipt = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText:
+              'Transaksi berhasil! Kamu bayar Rp 35.000 ke FORE COFFEE pakai Kantong Jajan. Jika transaksi gagal atau tidak dikenali, hubungi Tanya Jago.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      );
+      expect(jagoReceipt, isA<ParseSuccess>());
+      expect((jagoReceipt as ParseSuccess).transaction.amount, 35000);
+
+      // Concise cropped OCR receipt without explicit `berhasil` verb
+      final conciseOcr = parser.parse(
+        RawInput(
+          sourceApp: 'Unknown',
+          rawText: 'Merchant: Kopi Kenangan\nTotal: Rp 35.000',
+          timestamp: ts,
+          captureMethod: CaptureMethod.ocrShare,
+        ),
+      );
+      expect(conciseOcr, isA<ParseSuccess>());
+      expect((conciseOcr as ParseSuccess).transaction.amount, 35000);
+      expect(conciseOcr.transaction.merchant, 'Kopi Kenangan');
     });
 
     test('marks financial message missing amount as ParseFailed', () {

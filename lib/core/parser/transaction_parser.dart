@@ -18,26 +18,127 @@ class TransactionParser {
     caseSensitive: false,
   );
 
+  static final RegExp _securityAlertRegex = RegExp(
+    r'\b(new\s+sign[- ]?in|login\s+baru|aktivitas\s+login|perangkat\s+baru|'
+    r'security\s+alert|peringatan\s+keamanan|password\s+changed|kata\s+sandi\s+diubah|'
+    r'reset\s+password|atur\s+ulang\s+kata\s+sandi|confirm\s+your\s+email|'
+    r'verifikasi\s+email|verifikasi\s+akun|aktivasi\s+perangkat)\b',
+    caseSensitive: false,
+  );
+
+  /// Always-ignored news alerts, digests, market updates, and editorial emails
+  /// (e.g. Google Alerts, financial news feeds, bank newsletters).
+  static final RegExp _newsDigestRegex = RegExp(
+    r'\b(google\s+alerts?|see\s+more\s+results|edit\s+this\s+alert|'
+    r'flag\s+as\s+irrelevant|berita\s+hari\s+ini|berita\s+terbaru|berita\s+terkini|'
+    r'breaking\s+news|ringkasan\s+berita|top\s+stories|baca\s+selengkapnya|'
+    r'read\s+more|artikel\s+pilihan|tips\s+finansial|edukasi\s+finansial|'
+    r'market\s+update|daily\s+digest|weekly\s+digest|weekly\s+roundup|'
+    r'kurs\s+hari\s+ini|nilai\s+tukar|harga\s+emas|harga\s+bbm|ihsg|suku\s+bunga\s+bi|'
+    r'kabar\s+terbaru|berita\s+ekonomi|berita\s+bisnis|newsletter)\b',
+    caseSensitive: false,
+  );
+
+  /// Failed, declined, expired, or cancelled transactions (excluding conditional
+  /// help footers like "jika transaksi gagal hubungi CS").
+  static final RegExp _failedOrCancelledTxRegex = RegExp(
+    r'(?<!\bjika\s)(?<!\bapabila\s)(?<!\bbila\s)(?<!\bif\s)'
+    r'\b((?:pembayaran|transaksi|transfer|pesanan|order|payment|transaction)\b(?:[^\n.!?]|\.(?=\d)){0,45}?'
+    r'\b(?:gagal|dibatalkan|ditolak|kedaluwarsa|kadaluarsa|'
+    r'failed|declined|unsuccessful|cancell?ed|expired)|'
+    r'saldo\s+tidak\s+cukup|insufficient\s+funds)\b',
+    caseSensitive: false,
+  );
+
+  /// Unpaid checkout instructions, newly created Virtual Accounts, and bill
+  /// due-date reminders where money has NOT moved yet.
+  static final RegExp _unpaidPendingTxRegex = RegExp(
+    r'\b(menunggu\s+pembayaran|belum\s+dibayar|selesaikan\s+pembayaran|'
+    r'segera\s+bayar|segera\s+lakukan\s+pembayaran|bayar\s+sebelum|'
+    r'batas\s+(?:waktu\s+)?pembayaran|waiting\s+for\s+payment|awaiting\s+payment|'
+    r'payment\s+pending|unpaid\s+(?:invoice|bill|order)|'
+    r'virtual\s+account\s+(?:berhasil\s+)?dibuat|kode\s+pembayaran\s+(?:berhasil\s+)?dibuat|'
+    r'pengingat\s+tagihan|reminder\s+tagihan|bill\s+reminder|'
+    r'(?:akan\s+)?jatuh\s+tempo(?:\s+dalam|\s+pada)?|payment\s+due\s+(?:on|in)|'
+    r'invoice\s+due|upcoming\s+(?:payment|charge|billing)|'
+    r'keranjang\s+belanja|lupa\s+checkout)\b',
+    caseSensitive: false,
+  );
+
+  /// Future auto-renewal notices (only rejected when no past-tense paid receipt
+  /// marker is present, since Apple/Netflix receipts often include next-renewal footers).
+  static final RegExp _upcomingRenewalNoticeRegex = RegExp(
+    r'\b(will\s+be\s+charged|will\s+(?:automatically\s+)?renew\s+on|'
+    r'akan\s+diperpanjang\s+otomatis|akan\s+ditagih\s+pada)\b',
+    caseSensitive: false,
+  );
+
+  /// Unambiguous completed-payment confirmation markers that override footer
+  /// renewal/marketing boilerplate.
+  static final RegExp _strongPaidReceiptRegex = RegExp(
+    r'\b(pembayaran\s+(?:anda\s+)?(?:berhasil|sukses|diterima|lunas)|'
+    r'transaksi\s+(?:anda\s+)?(?:berhasil|sukses)|'
+    r'transfer\s+(?:anda\s+)?(?:berhasil|sukses)|'
+    r'sudah\s+dibayar|telah\s+dibayar|berhasil\s+dibayar|'
+    r'payment\s+successful|your\s+receipt|receipt\s+from|invoice\s+paid|'
+    r'terima\s+kasih\s+atas\s+pembayaran|thank\s+you\s+for\s+your\s+payment|'
+    r'bukti\s+(?:transaksi|transfer|pembayaran)|struk\s+(?:pembayaran|transaksi)|'
+    r'terpotong|uang\s+keluar|uang\s+masuk)\b|'
+    r'(?<!\bwill\s+be\s)(?<!\bto\s+be\s)\b(charged|billed|paid|debited|credited)\b',
+    caseSensitive: false,
+  );
+
   static final RegExp _promoRegex = RegExp(
-    r'\b(diskon\s+hingga|diskon\s+s/?d|promo\s+spesial|klaim\s+voucher|kode\s+promo|'
-    r'flash\s+sale|gratis\s+ongkir|cashback\s+hingga|cashback\s+s/?d|yuk\s+belanja|'
-    r'jangan\s+lewatkan|buruan\s+serbu|spesial\s+untukmu|up\s+to\s+\d+%)\b',
+    r'\b(diskon\s+hingga|diskon\s+s/?d|promo\s+spesial|penawaran\s+(?:spesial|eksklusif)|'
+    r'klaim\s+voucher|kode\s+promo|kode\s+referral|flash\s+sale|gratis\s+ongkir|'
+    r'cashback\s+hingga|cashback\s+s/?d|bunga\s+hingga|hadiah\s+hingga|hemat\s+hingga|'
+    r'limit\s+hingga|pinjaman\s+hingga|cicilan\s+0%|menangkan|yuk\s+belanja|'
+    r'jangan\s+lewatkan|buruan\s+serbu|spesial\s+untuk(?:mu)?|up\s+to\s+\d+%|'
+    r'mulai\s+dari\s+rp|minimal\s+transaksi|syarat\s+(?:dan|&)\s+ketentuan|'
+    r's&k\s+berlaku|berlaku\s+hingga|ajak\s+teman|webinar|'
+    r'ajukan\s+sekarang|daftar\s+sekarang|klaim\s+sekarang|aktifkan\s+sekarang|'
+    r'cek\s+sekarang|upgrade\s+ke)\b',
     caseSensitive: false,
   );
 
+  /// Confirmed transaction verbs/markers required for Email and Notification
+  /// channels so news/editorial mentions of `Rp ...` are ignored cleanly.
   static final RegExp _confirmedTxVerbRegex = RegExp(
-    r'\b(berhasil|sukses|dibayar|terbayar|diterima|menerima|terpotong|debit|kredit|'
-    r'mutasi|charged|billed|paid|payment\s+successful|receipt|transaksi\s+sebesar|'
-    r'pembayaran\s+sebesar|pembelian\s+sebesar|uang\s+keluar|uang\s+masuk|dana\s+masuk|'
-    r'dana\s+keluar|kamu\s+bayar|kamu\s+kirim|kamu\s+menerima|top\s*up\s+berhasil|'
-    r'isi\s+saldo\s+berhasil|selesai)\b',
+    r'\b(berhasil|sukses|dibayar|terbayar|diterima|menerima|terpotong|'
+    r'debit|autodebet|auto\s*debit|kredit|mutasi|charged|billed|paid|'
+    r'payment\s+successful|your\s+receipt|receipt\s+from|receipt|'
+    r'bukti\s+(?:transaksi|transfer|pembayaran)|struk\s+(?:pembayaran|transaksi)|'
+    r'notifikasi\s+transaksi|rincian\s+transaksi|detail\s+transaksi|'
+    r'transaksi\s+(?:sebesar|berhasil|qris|rp|idr|keluar|masuk)|'
+    r'pembayaran\s+(?:sebesar|berhasil|qris|virtual\s+account|briva)|'
+    r'pembelian\s+(?:sebesar|berhasil)|'
+    r'uang\s+keluar|uang\s+masuk|dana\s+masuk|dana\s+keluar|'
+    r'transfer\s+(?:masuk|keluar|sebesar|berhasil|ke|dari)|'
+    r'kamu\s+bayar|kamu\s+kirim|kamu\s+menerima|tarik\s+tunai|'
+    r'top\s*up\s+.*(?:berhasil|sukses)|isi\s+saldo\s+.*(?:berhasil|sukses)|'
+    r'cashback\s+(?:masuk|sebesar|berhasil)|refund|gaji|salary|payroll|'
+    r'credited|debited|invoice\s+paid|thank\s+you\s+for\s+your\s+payment|'
+    r'terima\s+kasih\s+atas\s+pembayaran|selesai)\b',
     caseSensitive: false,
   );
 
+  /// Concise receipt keywords accepted for user-initiated OCR/Shortcut captures
+  /// (where cropped physical/digital receipts may show `Total Rp ...` without `berhasil`).
+  static final RegExp _ocrReceiptSignalRegex = RegExp(
+    r'\b(total|subtotal|grand\s+total|total\s+bayar|jumlah|nominal|'
+    r'tunai|cash|kembalian|qris|struk|receipt|invoice|merchant|bayar|'
+    r'pembayaran|transfer|transaksi)\b',
+    caseSensitive: false,
+  );
+
+  /// Word-boundary-safe financial token check (prevents `corp`, `android`,
+  /// `akreditasi`, or `terima kasih` from matching as financial signals).
   static final RegExp _financialSignalRegex = RegExp(
-    r'(rp\.?|idr|qris|berhasil|sukses|pembayaran|pembelian|transfer|debit|kredit|'
-    r'terima|bayar|tagihan|top\s*up|isi\s+saldo|struk|total\s+bayar|receipt|charged|'
-    r'billed|transaksi|saldo|refund|cashback|gaji|payroll)',
+    r'(?<![A-Za-z0-9])(?:rp\.?|idr)(?=\s*[0-9])|'
+    r'\b(qris|berhasil|sukses|pembayaran|pembelian|transfer|debit|kredit|'
+    r'terbayar|dibayar|diterima|menerima|bayar|tagihan|top\s*up|isi\s+saldo|'
+    r'struk|total\s+bayar|receipt|charged|billed|paid|transaksi|saldo|refund|'
+    r'cashback|gaji|payroll|mutasi|autodebet|auto\s*debit|invoice)\b',
     caseSensitive: false,
   );
 
@@ -60,10 +161,11 @@ class TransactionParser {
     caseSensitive: false,
   );
 
-  /// Matches currency-prefixed IDR tokens such as:
+  /// Matches currency-prefixed IDR tokens at a clean non-alphanumeric boundary:
   /// `Rp 50.000`, `Rp50.000,00`, `Rp. 1.250.000`, `IDR 150,000.00`, `IDR 45000`.
+  /// Will NOT match inside words like `corp 2026` or `grp123`.
   static final RegExp _currencyAmountRegex = RegExp(
-    r'(?:Rp\.?|IDR)\s*([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{2})?|[0-9]+(?:[.,][0-9]{2})?)',
+    r'(?<![A-Za-z0-9])(?:Rp\.?|IDR)\s*([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{2})?|[0-9]+(?:[.,][0-9]{2})?)',
     caseSensitive: false,
   );
 
@@ -72,11 +174,30 @@ class TransactionParser {
     caseSensitive: false,
   );
 
+  /// Preceding promo/editorial qualifiers indicating an illustrative figure
+  /// rather than an executed transaction amount (e.g. "minimal Rp 100.000",
+  /// "harga emas Rp 1.500.000").
+  static final RegExp _nonTxAmountPrefixRegex = RegExp(
+    r'(?:minimal(?:\s+transaksi|\s+belanja|\s+saldo)?|mulai\s+dari|hingga|s/?d|'
+    r'up\s+to|harga\s+(?:emas|saham|bbm|minyak|beras)|kurs)\s*$',
+    caseSensitive: false,
+  );
+
+  /// Trailing magnitude words or commodity/FX rate suffixes used in news
+  /// articles and promos (e.g. `Rp 1,5 juta`, `Rp 271 triliun`, `Rp 16.200/USD`,
+  /// `Rp 1.500.000 per gram`). Subscription `/bulan` & `/tahun` stay allowed.
+  static final RegExp _newsScaleOrRateSuffixRegex = RegExp(
+    r'^(?:[.,][0-9]+)?\s*(?:ribu|rb|juta|jt|miliar|milyar|triliun|million|billion|trillion)\b|'
+    r'^\s*(?:/|per\s+)(?:usd|eur|sgd|jpy|gbp|aud|dolar|dollar|gram|gr|kg|liter|ltr|lembar|saham|km|m2|unit|pcs|orang|pax)\b|'
+    r'^[.,][0-9]',
+    caseSensitive: false,
+  );
+
   /// Evaluates a [RawInput] into [ParseSuccess], [ParseIgnored], or [ParseFailed].
   ///
   /// When [customRules] are supplied, enabled rules (sorted by descending
-  /// priority) are evaluated immediately after strict OTP/promo filtering and
-  /// before built-in fallback templates.
+  /// priority) are evaluated immediately after strict OTP/news/pending/promo
+  /// filtering and before built-in fallback templates.
   ParseOutcome parse(
     RawInput input, {
     List<CustomParserRule> customRules = const [],
@@ -86,13 +207,33 @@ class TransactionParser {
       return const ParseIgnored('Empty message');
     }
 
-    // 1. Strict OTP / security / verification rejection.
-    if (_otpRegex.hasMatch(text)) {
+    // 1. Strict OTP / security / login alert rejection.
+    if (_otpRegex.hasMatch(text) || _securityAlertRegex.hasMatch(text)) {
       return const ParseIgnored('OTP or verification message');
     }
 
+    // 1b. News alerts, digests, market/editorial articles (e.g. Google Alerts).
+    if (_newsDigestRegex.hasMatch(text)) {
+      return const ParseIgnored('News or digest message');
+    }
+
+    // 1c. Failed, cancelled, or expired transactions (never count as money moved).
+    if (_failedOrCancelledTxRegex.hasMatch(text)) {
+      return const ParseIgnored('Failed or cancelled transaction');
+    }
+
+    // 1d. Pending / unpaid instructions, bill due reminders, and future renewal notices.
+    final hasStrongPaidConfirmation = _strongPaidReceiptRegex.hasMatch(text);
+    if (_unpaidPendingTxRegex.hasMatch(text) && !hasStrongPaidConfirmation) {
+      return const ParseIgnored('Pending or unpaid bill');
+    }
+    if (_upcomingRenewalNoticeRegex.hasMatch(text) &&
+        !hasStrongPaidConfirmation) {
+      return const ParseIgnored('Upcoming billing notice');
+    }
+
     // 2. Promo / marketing filter (unless explicitly confirmed transaction).
-    if (_promoRegex.hasMatch(text) && !_confirmedTxVerbRegex.hasMatch(text)) {
+    if (_promoRegex.hasMatch(text) && !hasStrongPaidConfirmation) {
       return const ParseIgnored('Promotional message');
     }
 
@@ -107,6 +248,19 @@ class TransactionParser {
     // 3. Non-financial chatter filter (no currency/financial tokens at all).
     if (!_financialSignalRegex.hasMatch(text)) {
       return const ParseIgnored('Not a financial message');
+    }
+
+    // 3b. Channel-aware confirmed-transaction gate:
+    // - Email & Notification MUST contain a confirmed transaction verb/marker
+    //   so random mentions of `Rp ...` in articles or notices are ignored.
+    // - OCR / Shortcuts accept concise receipt markers (`Total`, `Subtotal`, `QRIS`, etc.).
+    final isReceiptCapture =
+        input.captureMethod == CaptureMethod.ocrShare ||
+        input.captureMethod == CaptureMethod.iosShortcut;
+    final hasTxConfirmation = _confirmedTxVerbRegex.hasMatch(text) ||
+        (isReceiptCapture && _ocrReceiptSignalRegex.hasMatch(text));
+    if (!hasTxConfirmation) {
+      return const ParseIgnored('Not a confirmed transaction');
     }
 
     final normalizedSource = normalizeSourceApp(input.sourceApp, text);
@@ -217,15 +371,23 @@ class TransactionParser {
   }
 
   /// Extracts the primary integer IDR amount from [text], ignoring trailing
-  /// account balance figures (`Sisa saldo Rp ...`).
+  /// account balance figures (`Sisa saldo Rp ...`), illustrative promo/news
+  /// prefixes (`minimal Rp ...`), and news scale/rate amounts (`Rp 1,5 juta`,
+  /// `Rp 271 triliun`, `Rp 16.200/USD`).
   int? extractAmountIdr(String text) {
     final matches = _currencyAmountRegex.allMatches(text).toList();
     if (matches.isEmpty) return null;
 
     for (final match in matches) {
-      final beforeStart = (match.start - 28).clamp(0, match.start);
+      final beforeStart = (match.start - 32).clamp(0, match.start);
       final preceding = text.substring(beforeStart, match.start);
-      if (_balanceContextRegex.hasMatch(preceding)) {
+      if (_balanceContextRegex.hasMatch(preceding) ||
+          _nonTxAmountPrefixRegex.hasMatch(preceding)) {
+        continue;
+      }
+      final afterEnd = (match.end + 28).clamp(match.end, text.length);
+      final following = text.substring(match.end, afterEnd);
+      if (_newsScaleOrRateSuffixRegex.hasMatch(following)) {
         continue;
       }
       final parsed = normalizeIdrAmount(match.group(1)!);
@@ -234,7 +396,7 @@ class TransactionParser {
       }
     }
 
-    // Fallback: if all matches followed a balance keyword, reject rather than corrupt.
+    // Fallback: if all matches followed a balance/news qualifier, reject rather than corrupt.
     return null;
   }
 
