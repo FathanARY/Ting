@@ -27,6 +27,7 @@ import 'custom_parsers_screen.dart';
 import 'email_sync_screen.dart';
 import 'ios_quick_capture_screen.dart';
 import 'notification_capture_screen.dart';
+import 'widgets/owner_name_sheet.dart';
 
 /// Settings & Phase 1 Controls screen matching `ting-settings-clean.png`.
 /// Includes Monthly Budget, Appearance (OLED Dark/Light/System), Categories & Rules,
@@ -37,6 +38,7 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.tingColors;
+    final ownerProfile = ref.watch(ownerProfileProvider);
     final budget = ref.watch(monthlyBudgetIdrProvider).valueOrNull ?? 0;
     final reminderTime =
         ref.watch(reminderTimeConfigProvider).valueOrNull ?? '09:00';
@@ -82,6 +84,42 @@ class SettingsScreen extends ConsumerWidget {
             style: TingTypography.screenTitle(c.textPrimary),
           ),
           const SizedBox(height: 20),
+
+          // ACCOUNT OWNER section (local-only identity for recipient/self-transfer detection)
+          _SectionLabel('ACCOUNT'),
+          const SizedBox(height: 8),
+          TingCard(
+            padding: EdgeInsets.zero,
+            child: _SettingsRow(
+              icon: LucideIcons.user,
+              title: 'Your Name',
+              subtitle: ownerProfile.isConfigured
+                  ? (ownerProfile.aliases.isNotEmpty
+                      ? '${ownerProfile.aliases.length} ${ownerProfile.aliases.length == 1 ? 'alias' : 'aliases'}'
+                      : 'Matches transfers to you')
+                  : 'Detect incoming & self-transfers',
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 148),
+                child: Text(
+                  ownerProfile.allNames.isNotEmpty
+                      ? ownerProfile.allNames.first
+                      : 'Not set',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TingTypography.body(
+                    ownerProfile.allNames.isNotEmpty
+                        ? c.textPrimary
+                        : c.textMuted,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              onTap: () =>
+                  showOwnerProfileEditorSheet(context, ref, ownerProfile),
+            ),
+          ),
+          const SizedBox(height: 22),
 
           // CAPTURE section — adapts cleanly to Android vs iOS (PRD F6).
           _SectionLabel('CAPTURE'),

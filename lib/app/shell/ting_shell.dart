@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../core/database/database_provider.dart';
+import '../../core/database/default_seeds.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/services/background_worker.dart';
 import '../../core/services/reminder_service.dart';
@@ -18,6 +19,7 @@ import '../../features/ingestion/ios_shortcut_bridge.dart';
 import '../../features/ingestion/share_ocr_ingestor.dart';
 import '../../features/raw_logs/raw_logs_screen.dart';
 import '../../features/settings/settings_screen.dart';
+import '../../features/settings/widgets/owner_name_sheet.dart';
 import '../../features/subscriptions/subscriptions_screen.dart';
 import '../../features/transactions/transaction_detail_screen.dart';
 import '../../features/transactions/transactions_screen.dart';
@@ -37,6 +39,7 @@ class _TingShellState extends ConsumerState<TingShell>
     with WidgetsBindingObserver {
   int _tabIndex = 0;
   StreamSubscription<List<SharedMediaFile>>? _shareSub;
+  bool _ownerPromptChecked = false;
 
   @override
   void initState() {
@@ -54,7 +57,21 @@ class _TingShellState extends ConsumerState<TingShell>
       await BackgroundWorker.scheduleDailyReminders(reminderTime);
       ref.read(emailIngestorProvider).syncIfStale();
       _initShareSheetListener();
+      await _maybePromptOwnerName();
     });
+  }
+
+  Future<void> _maybePromptOwnerName() async {
+    if (_ownerPromptChecked || !mounted) return;
+    _ownerPromptChecked = true;
+    final db = ref.read(databaseProvider);
+    final prompted = await db.getConfig(AppConfigKeys.ownerNamePrompted);
+    final existingName = await db.getConfig(AppConfigKeys.ownerName);
+    if (!mounted) return;
+    if (prompted != 'true' &&
+        (existingName == null || existingName.trim().isEmpty)) {
+      await showOwnerNameOnboardingSheet(context, ref);
+    }
   }
 
   void _initShareSheetListener() {

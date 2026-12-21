@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ting/app/app.dart';
 import 'package:ting/core/database/database_provider.dart';
+import 'package:ting/core/database/default_seeds.dart';
 import 'package:ting/core/database/ting_database.dart';
+import 'package:ting/core/parser/owner_name_matcher.dart';
 import 'package:ting/core/utils/idr_formatter.dart';
 
 void main() {
@@ -33,6 +35,7 @@ void main() {
         ),
       );
       addTearDown(db.close);
+      await db.setConfig(AppConfigKeys.ownerNamePrompted, 'true');
 
       // Use realistic 390x844 mobile viewport matching docs/DESIGN.md.
       tester.view.physicalSize = const Size(390 * 2, 844 * 2);
@@ -99,6 +102,7 @@ void main() {
         ),
       );
       addTearDown(db.close);
+      await db.setConfig(AppConfigKeys.ownerNamePrompted, 'true');
 
       tester.view.physicalSize = const Size(390 * 2, 844 * 2);
       tester.view.devicePixelRatio = 2.0;
@@ -140,6 +144,73 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pumpAndSettle();
       expect(find.text('Rp 6.000.000'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'First-launch owner name prompt can be skipped once, and Settings edits primary name & aliases cleanly',
+    (tester) async {
+      final db = TingDatabase(
+        DatabaseConnection(
+          NativeDatabase.memory(),
+          closeStreamsSynchronously: true,
+        ),
+      );
+      addTearDown(db.close);
+
+      tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(db)],
+          child: const TingApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Optional first-launch prompt appears and can be skipped cleanly.
+      expect(find.text("What's your name?"), findsOneWidget);
+      expect(find.text('Skip for now'), findsOneWidget);
+      await tester.tap(find.text('Skip for now'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(find.text("What's your name?"), findsNothing);
+      expect(await db.getConfig(AppConfigKeys.ownerNamePrompted), 'true');
+
+      // 2. Open Settings -> Your Name, save Primary Name + Alias.
+      await tester.tap(find.bySemanticsLabel('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your Name'), findsOneWidget);
+      await tester.tap(find.text('Your Name'));
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(TextField);
+      expect(fields, findsNWidgets(2));
+      await tester.enterText(fields.at(0), 'Raka Pratama Putra Wijaya');
+      await tester.enterText(fields.at(1), 'Raka P W');
+      await tester.tap(find.text('Add'));
+      await tester.pump();
+      expect(find.text('Raka P W'), findsOneWidget);
+
+      await tester.tap(find.text('Save Name'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      expect(
+        await db.getConfig(AppConfigKeys.ownerName),
+        'Raka Pratama Putra Wijaya',
+      );
+      expect(
+        OwnerProfile.decodeAliases(
+          await db.getConfig(AppConfigKeys.ownerNameAliases),
+        ),
+        ['Raka P W'],
+      );
+      expect(find.text('Raka Pratama Putra Wijaya'), findsOneWidget);
+      expect(find.text('1 alias'), findsOneWidget);
     },
   );
 }
