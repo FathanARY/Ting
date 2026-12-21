@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -719,9 +720,36 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
 
     if (choice == null || !mounted) return;
     final ocr = ref.read(shareOcrIngestorProvider);
-    final path = choice == 'camera'
-        ? await ocr.capturePhotoFromCamera()
-        : await ocr.pickImageFromGallery();
+    String? path;
+    try {
+      path = choice == 'camera'
+          ? await ocr.capturePhotoFromCamera()
+          : await ocr.pickImageFromGallery();
+    } on PlatformException catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              err.message?.trim().isNotEmpty == true
+                  ? err.message!.trim()
+                  : 'Unable to open ${choice == 'camera' ? 'camera' : 'photo library'}',
+            ),
+          ),
+        );
+      }
+      return;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Unable to open ${choice == 'camera' ? 'camera' : 'photo library'}',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     if (path == null || path.isEmpty || !mounted) return;
 
     setState(() => _scanning = true);
@@ -817,6 +845,28 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
               content: Text(outcome.message ?? 'No receipt transaction detected'),
             ),
           );
+      }
+    } on PlatformException catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              err.message?.trim().isNotEmpty == true
+                  ? 'Could not scan receipt: ${err.message!.trim()}'
+                  : 'Could not scan receipt image — enter details manually',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not scan receipt image — enter details manually',
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _scanning = false);

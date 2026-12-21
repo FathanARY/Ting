@@ -1,5 +1,7 @@
+import AVFoundation
 import AuthenticationServices
 import Flutter
+import ImageIO
 import PDFKit
 import PhotosUI
 import UIKit
@@ -273,19 +275,130 @@ final class TingPlatformBridge: NSObject {
     }
 
     private func presentCamera(result: @escaping FlutterResult) {
-        guard
-            pendingImageResult == nil,
-            UIImagePickerController.isSourceTypeAvailable(.camera),
-            let presenter = topViewController()
-        else {
+        guard pendingImageResult == nil else {
             result(nil)
             return
         }
-        pendingImageResult = result
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.delegate = self
-        presenter.present(picker, animated: true)
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            result(
+                FlutterError(
+                    code: "CAMERA_UNAVAILABLE",
+                    message: "Camera is not available on this device.",
+                    details: nil
+                )
+            )
+            return
+        }
+
+        let presentPicker = { [weak self] in
+            guard let self, let presenter = self.topViewController() else {
+                result(nil)
+                return
+            }
+            self.pendingImageResult = result
+            let picker = UIImagePickerController()
+            picker.sourceType = .camera
+            picker.delegate = self
+            presenter.present(picker, animated: true)
+        }
+
+        switch AVCaptureDevice.authorizationStatus(for: .camera) {
+        case .authorized:
+            presentPicker()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .camera) { granted in
+                Task { @MainActor in
+                    if granted {
+                        presentPicker()
+                    } else {
+                        result(
+                            FlutterError(
+                                code: "CAMERA_DENIED",
+                                message: "Camera access denied. Enable camera permission for Ting in iPhone Settings.",
+                                details: nil
+                            )
+                        )
+                    }
+                }
+            }
+        case .denied, .restricted:
+            result(
+                FlutterError(
+                    code: "CAMERA_DENIED",
+                    message: "Camera access denied. Enable camera permission for Ting in iPhone Settings.",
+                    details: nil
+                )
+            )
+        @unknown default:
+            presentPicker()
+        }
+    }
+
+    /// Downscales raw image data (HEIC/PNG/JPEG) via ImageIO without decoding a
+    /// full 48MP bitmap into RAM, applies EXIF orientation upright, and writes a
+    /// compact JPEG ready for on-device ML Kit OCR.
+    nonisolated private static func writeNormalizedReceiptJpeg(
+        fromImageData rawData: Data,
+        cacheDir: URL,
+        prefix: String,
+        maxDimension: Int = 2048
+    ) -> String? {
+        let outURL = cacheDir.appendingPathComponent("\(prefix)_\(UUID().uuidString).jpg")
+
+        if let source = CGImageSourceCreateWithData(rawData as CFData, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                let uiImage = UIImage(cgImage: cgImage)
+                if let jpeg = uiImage.jpegData(compressionQuality: 0.88) {
+                    do {
+                        try jpeg.write(to: outURL, options: .atomic)
+                        return outURL.path
+                    } catch {
+                        return nil
+                    }
+                }
+            }
+        }
+
+        guard let fallbackImage = UIImage(data: rawData),
+              let jpeg = fallbackImage.jpegData(compressionQuality: 0.88)
+        else {
+            return nil
+        }
+        do {
+            try jpeg.write(to: outURL, options: .atomic)
+            return outURL.path
+        } catch {
+            return nil
+        }
+    }
+
+    /// Bakes EXIF orientation upright and downscales large camera images to at
+    /// most `maxDimension` pixels on the longest edge before JPEG encoding.
+    private static func normalizeCameraImageForOcr(
+        _ image: UIImage,
+        maxDimension: CGFloat = 2048
+    ) -> Data? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let longest = max(size.width, size.height)
+        let scale = longest > maxDimension ? (maxDimension / longest) : 1.0
+        let targetSize = CGSize(
+            width: max(1, floor(size.width * scale)),
+            height: max(1, floor(size.height * scale))
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return rendered.jpegData(compressionQuality: 0.88)
     }
 
     private func rasterizePdfFirstPage(pdfPath: String) -> String? {
@@ -522,9 +635,37 @@ extension TingPlatformBridge: PHPickerViewControllerDelegate {
     nonisolated func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         Task { @MainActor in
             picker.dismiss(animated: true)
-            guard let provider = results.first?.itemProvider,
-                  provider.canLoadObject(ofClass: UIImage.self)
-            else {
+            guard let provider = results.first?.itemProvider else {
+                let res = self.pendingImageResult
+                self.pendingImageResult = nil
+                res?(nil)
+                return
+            }
+
+            let cacheDir = self.receiptsCacheDir()
+
+            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
+                    Task.detached(priority: .userInitiated) {
+                        let savedPath: String? = data.flatMap { rawData in
+                            Self.writeNormalizedReceiptJpeg(
+                                fromImageData: rawData,
+                                cacheDir: cacheDir,
+                                prefix: "picked"
+                            )
+                        }
+                        await MainActor.run {
+                            guard let self else { return }
+                            let res = self.pendingImageResult
+                            self.pendingImageResult = nil
+                            res?(savedPath)
+                        }
+                    }
+                }
+                return
+            }
+
+            guard provider.canLoadObject(ofClass: UIImage.self) else {
                 let res = self.pendingImageResult
                 self.pendingImageResult = nil
                 res?(nil)
@@ -537,15 +678,18 @@ extension TingPlatformBridge: PHPickerViewControllerDelegate {
                     let res = self.pendingImageResult
                     self.pendingImageResult = nil
                     guard let image = object as? UIImage,
-                          let data = image.jpegData(compressionQuality: 0.92)
+                          let data = Self.normalizeCameraImageForOcr(image)
                     else {
                         res?(nil)
                         return
                     }
-                    let outURL = self.receiptsCacheDir()
-                        .appendingPathComponent("picked_\(UUID().uuidString).jpg")
-                    try? data.write(to: outURL, options: .atomic)
-                    res?(outURL.path)
+                    let outURL = cacheDir.appendingPathComponent("picked_\(UUID().uuidString).jpg")
+                    do {
+                        try data.write(to: outURL, options: .atomic)
+                        res?(outURL.path)
+                    } catch {
+                        res?(nil)
+                    }
                 }
             }
         }
@@ -571,16 +715,22 @@ extension TingPlatformBridge: UIImagePickerControllerDelegate, UINavigationContr
         let image = info[.originalImage] as? UIImage
         Task { @MainActor in
             picker.dismiss(animated: true)
-            let res = self.pendingImageResult
-            self.pendingImageResult = nil
-            guard let image, let data = image.jpegData(compressionQuality: 0.92) else {
-                res?(nil)
-                return
+            let cacheDir = self.receiptsCacheDir()
+            let jpegData = image.flatMap { Self.normalizeCameraImageForOcr($0) }
+            Task.detached(priority: .userInitiated) {
+                var savedPath: String?
+                if let jpegData {
+                    let outURL = cacheDir.appendingPathComponent("cam_\(UUID().uuidString).jpg")
+                    if (try? jpegData.write(to: outURL, options: .atomic)) != nil {
+                        savedPath = outURL.path
+                    }
+                }
+                await MainActor.run {
+                    let res = self.pendingImageResult
+                    self.pendingImageResult = nil
+                    res?(savedPath)
+                }
             }
-            let outURL = self.receiptsCacheDir()
-                .appendingPathComponent("cam_\(UUID().uuidString).jpg")
-            try? data.write(to: outURL, options: .atomic)
-            res?(outURL.path)
         }
     }
 }

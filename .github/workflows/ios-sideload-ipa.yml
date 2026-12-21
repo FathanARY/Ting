@@ -52,6 +52,7 @@ jobs:
 
       - name: Package Ting-iOS-SideStore.ipa
         run: |
+          test -d build/ios/iphoneos/Runner.app/LatinOCRResources.bundle || { echo "Missing ML Kit LatinOCRResources.bundle in Runner.app"; exit 1; }
           rm -rf build/ipa build/Ting-iOS-SideStore.ipa
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
