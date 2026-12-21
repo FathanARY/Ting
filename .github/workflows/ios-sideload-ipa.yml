@@ -11,6 +11,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-ios-ipa:
     name: Build Unsigned iOS IPA (SideStore)
@@ -68,10 +71,24 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Attach IPA to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/Ting-iOS-SideStore.ipa --clobber
+          else
+            gh release create "$TAG" build/Ting-iOS-SideStore.ipa \
+              --title "Ting! ${TAG}" \
+              --generate-notes
+          fi
+
       - name: Write SideStore install summary
         run: |
           {
-            echo "### Ting-iOS-SideStore.ipa Ready"
+            echo "### Ting! — Ting-iOS-SideStore.ipa Ready"
             echo ""
             echo "1. Download the **Ting-iOS-SideStore** artifact from this run and unzip \`Ting-iOS-SideStore.ipa\` in the iPhone **Files** app."
             echo "2. Open **SideStore** on your iPhone → tap **+** → select \`Ting-iOS-SideStore.ipa\`."
