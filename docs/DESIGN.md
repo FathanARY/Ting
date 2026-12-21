@@ -256,6 +256,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
 ### 7. Settings & Ingestion Setup (F6)
 - Grouped iOS/Dime-style `#14171A` settings sections (`1px` hairline dividers):
   - **Capture Channels:** Android Notification Access status (green dot `Active` / amber `Setup required`) + App Whitelist; Email Auto-Sync status + `"Sync Now"` button; iOS Shortcuts 1-click template & Back Tap checklist.
+  - **Account Owner & First-Launch Prompt:** Optional one-time bottom sheet on first launch (`#14171A` elevated sheet, `1px solid #23282E`, drag handle pill, full-name text field, primary `Save` pill button + muted `Skip for now`) plus a **Your Name** row in Settings to edit Primary Name and optional Aliases chips.
   - **Budget & Reminders:** Monthly budget cap (IDR), daily reminder time.
   - **Data & Diagnostics:** Categories & Rules, Custom Parsers (Guided + Regex builder with live tester), Raw Logs Debugger (with failed count badge), Backup & Export (Save/Restore full local backup, Export to Excel `.xlsx`, and Bulk Import Bank Statement PDF/CSV/XLSX), Theme selector (`Dark`, `Light`, `System`).
   - **App Icon & Adaptive Splash:** Minimalist monochrome mark — matte `#0B0D0F` background, geometric ivory `#F4F6F8` `T` monogram, emerald `#34D399` notification dot; adaptive matte Dark (`#0B0D0F`) / Light (`#F7F8FA`) launch splash.
