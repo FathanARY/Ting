@@ -37,6 +37,7 @@ class _TransactionDetailScreenState
   late String _sourceApp;
   late DateTime _timestamp;
   RawLog? _originalLog;
+  bool _originalLogExpanded = false;
   bool _saving = false;
 
   @override
@@ -232,9 +233,13 @@ class _TransactionDetailScreenState
                                 radius: 7,
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                cat?.name ?? 'Uncategorized',
-                                style: TingTypography.body(c.textPrimary),
+                              Flexible(
+                                child: Text(
+                                  cat?.name ?? 'Uncategorized',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TingTypography.body(c.textPrimary),
+                                ),
                               ),
                               const SizedBox(width: 4),
                               Icon(
@@ -252,9 +257,13 @@ class _TransactionDetailScreenState
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                _sourceApp,
-                                style: TingTypography.body(c.textPrimary),
+                              Flexible(
+                                child: Text(
+                                  _sourceApp,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TingTypography.body(c.textPrimary),
+                                ),
                               ),
                               const SizedBox(width: 4),
                               Icon(
@@ -272,12 +281,16 @@ class _TransactionDetailScreenState
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                DateFormat('d MMM yyyy · HH:mm')
-                                    .format(_timestamp),
-                                style: TingTypography.body(c.textPrimary)
-                                    .copyWith(
-                                  fontFeatures: TingTypography.tabularNums,
+                              Flexible(
+                                child: Text(
+                                  DateFormat('d MMM yyyy · HH:mm')
+                                      .format(_timestamp),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TingTypography.body(c.textPrimary)
+                                      .copyWith(
+                                    fontFeatures: TingTypography.tabularNums,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 4),
@@ -293,19 +306,17 @@ class _TransactionDetailScreenState
                         _DetailRow(
                           label: 'Note',
                           onTap: _editNoteDialog,
-                          trailing: Flexible(
-                            child: Text(
+                          trailing: Text(
+                            _noteCtrl.text.trim().isEmpty
+                                ? 'Add a note'
+                                : _noteCtrl.text.trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: TingTypography.body(
                               _noteCtrl.text.trim().isEmpty
-                                  ? 'Add a note'
-                                  : _noteCtrl.text.trim(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.right,
-                              style: TingTypography.body(
-                                _noteCtrl.text.trim().isEmpty
-                                    ? c.textMuted
-                                    : c.textPrimary,
-                              ),
+                                  ? c.textMuted
+                                  : c.textPrimary,
                             ),
                           ),
                         ),
@@ -323,9 +334,13 @@ class _TransactionDetailScreenState
                                   color: c.semanticSafe,
                                 ),
                                 const SizedBox(width: 6),
-                                Text(
-                                  linkedSub.name,
-                                  style: TingTypography.body(c.textPrimary),
+                                Flexible(
+                                  child: Text(
+                                    linkedSub.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TingTypography.body(c.textPrimary),
+                                  ),
                                 ),
                               ],
                             ),
@@ -338,30 +353,11 @@ class _TransactionDetailScreenState
                   // Original Message card (only when captured from an automated RawLog)
                   if (_originalLog != null) ...[
                     const SizedBox(height: 16),
-                    TingCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Original Message',
-                            style: TingTypography.caption(c.textSecondary)
-                                .copyWith(fontSize: 13),
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: c.background,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: c.borderSubtle),
-                            ),
-                            child: SelectableText(
-                              _originalLog!.rawText,
-                              style: TingTypography.monoLog(c.textSecondary),
-                            ),
-                          ),
-                        ],
+                    _OriginalMessageCard(
+                      rawText: _originalLog!.rawText,
+                      expanded: _originalLogExpanded,
+                      onToggleExpanded: () => setState(
+                        () => _originalLogExpanded = !_originalLogExpanded,
                       ),
                     ),
                   ],
@@ -632,6 +628,109 @@ class _TransactionDetailScreenState
           .deleteTransactionById(widget.transaction.id);
       if (mounted) Navigator.of(context).pop();
     }
+  }
+}
+
+class _OriginalMessageCard extends StatelessWidget {
+  const _OriginalMessageCard({
+    required this.rawText,
+    required this.expanded,
+    required this.onToggleExpanded,
+  });
+
+  final String rawText;
+  final bool expanded;
+  final VoidCallback onToggleExpanded;
+
+  static const int _collapsedMaxLines = 6;
+  static const int _collapsibleCharThreshold = 260;
+
+  bool get _isCollapsible {
+    final lineCount = '\n'.allMatches(rawText).length + 1;
+    return lineCount > _collapsedMaxLines ||
+        rawText.length > _collapsibleCharThreshold;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    final collapsible = _isCollapsible;
+    final showCollapsed = collapsible && !expanded;
+
+    return TingCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Original Message',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TingTypography.caption(c.textSecondary)
+                      .copyWith(fontSize: 13),
+                ),
+              ),
+              if (collapsible) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: onToggleExpanded,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          expanded ? 'Show less' : 'Show more',
+                          style: TingTypography.caption(
+                            c.textPrimary,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Icon(
+                          expanded
+                              ? LucideIcons.chevronUp
+                              : LucideIcons.chevronDown,
+                          size: 13,
+                          color: c.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: c.background,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.borderSubtle),
+            ),
+            child: showCollapsed
+                ? Text(
+                    rawText,
+                    maxLines: _collapsedMaxLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: TingTypography.monoLog(c.textSecondary),
+                  )
+                : SelectableText(
+                    rawText,
+                    style: TingTypography.monoLog(c.textSecondary),
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
