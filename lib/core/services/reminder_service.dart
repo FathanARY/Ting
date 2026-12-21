@@ -55,7 +55,7 @@ class FlutterLocalReminderDispatcher implements LocalReminderDispatcher {
   Future<void> initialize() async {
     if (_initialized || !_isMobile) return;
     try {
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidInit = AndroidInitializationSettings('@drawable/ic_stat_ting');
       const darwinInit = DarwinInitializationSettings(
         requestAlertPermission: false,
         requestBadgePermission: false,

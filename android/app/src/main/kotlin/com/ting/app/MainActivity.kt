@@ -797,7 +797,7 @@ class MainActivity : FlutterActivity() {
             this,
             TingNotificationListenerService.TEST_CAPTURE_CHANNEL_ID,
         )
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_ting)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
