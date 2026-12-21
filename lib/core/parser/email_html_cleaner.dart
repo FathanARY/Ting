@@ -142,6 +142,7 @@ class EmailHtmlCleaner {
     if (addr.contains('netflix')) return 'Netflix';
     if (addr.contains('spotify')) return 'Spotify';
     if (addr.contains('apple.com')) return 'Apple';
+    if (addr.contains('googleplay')) return 'Google Play';
     if (addr.contains('youtube') || addr.contains('google.com')) return 'Google';
     if (addr.contains('openai.com')) return 'OpenAI';
     if (addr.contains('anthropic.com')) return 'Anthropic';

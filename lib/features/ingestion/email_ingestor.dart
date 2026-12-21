@@ -130,7 +130,11 @@ class EmailIngestor {
 
   Future<List<EmailSenderGroup>> loadSenderGroups() async {
     final raw = await _db.getConfig(AppConfigKeys.emailSenderWhitelist);
-    return EmailSenderCatalog.decode(raw);
+    final result = EmailSenderCatalog.decodeWithMigration(raw);
+    if (result.migrated) {
+      await saveSenderGroups(result.groups);
+    }
+    return result.groups;
   }
 
   Future<void> saveSenderGroups(List<EmailSenderGroup> groups) async {
@@ -148,14 +152,40 @@ class EmailIngestor {
     await saveSenderGroups(updated);
   }
 
+  Future<void> updateSenderGroup({
+    required String id,
+    required String title,
+    required List<String> patterns,
+  }) async {
+    final normalized = EmailSenderCatalog.normalizePatterns(patterns);
+    if (normalized.isEmpty) return;
+
+    final current = await loadSenderGroups();
+    final updated = current.map((g) {
+      if (g.id != id) return g;
+      final cleanTitle = title.trim().isEmpty ? g.title : title.trim();
+      return g.copyWith(
+        title: cleanTitle,
+        subtitle: normalized.join(', '),
+        patterns: normalized,
+        isUserEdited: !g.isCustom ? true : g.isUserEdited,
+      );
+    }).toList();
+    await saveSenderGroups(updated);
+  }
+
+  Future<void> resetSenderGroupsToDefaults() async {
+    await saveSenderGroups(EmailSenderCatalog.defaults);
+  }
+
   Future<void> addCustomSender({
     required String title,
     required String pattern,
   }) async {
-    final cleanPattern = pattern.trim().toLowerCase();
+    final normalized = EmailSenderCatalog.normalizePatterns([pattern]);
+    if (normalized.isEmpty) return;
     final cleanTitle =
-        title.trim().isEmpty ? cleanPattern : title.trim();
-    if (cleanPattern.isEmpty) return;
+        title.trim().isEmpty ? normalized.first : title.trim();
 
     final current = await loadSenderGroups();
     final updated = [
@@ -163,8 +193,8 @@ class EmailIngestor {
       EmailSenderGroup(
         id: 'custom_${const Uuid().v4().substring(0, 8)}',
         title: cleanTitle,
-        subtitle: cleanPattern,
-        patterns: [cleanPattern],
+        subtitle: normalized.join(', '),
+        patterns: normalized,
         enabled: true,
         isCustom: true,
       ),

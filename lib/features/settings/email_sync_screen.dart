@@ -26,6 +26,17 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Persist any automatic legacy built-in sender allowlist upgrade on open.
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(emailIngestorProvider).loadSenderGroups();
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.tingColors;
     final account = ref.watch(emailAccountStateProvider).valueOrNull ??
@@ -159,7 +170,7 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
                   ),
                   const SizedBox(height: 24),
 
-                  // ALLOWED SENDERS header + Add
+                  // ALLOWED SENDERS header + Reset + Add
                   Row(
                     children: [
                       Text(
@@ -170,6 +181,24 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
                         ).copyWith(letterSpacing: 0.8, fontSize: 11),
                       ),
                       const Spacer(),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: _confirmResetSenders,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            'Reset',
+                            style: TingTypography.caption(
+                              c.textMuted,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
                       InkWell(
                         borderRadius: BorderRadius.circular(999),
                         onTap: _openAddSenderSheet,
@@ -199,6 +228,7 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
                           if (i > 0) Divider(height: 1, color: c.borderSubtle),
                           _SenderGroupRow(
                             group: senderGroups[i],
+                            onTap: () => _openEditSenderSheet(senderGroups[i]),
                             onToggle: (val) {
                               ref.read(emailIngestorProvider).toggleSenderGroup(
                                     senderGroups[i].id,
@@ -744,65 +774,339 @@ class _EmailSyncScreenState extends ConsumerState<EmailSyncScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => TingTextControllerHost(
         initialTexts: const ['', ''],
         builder: (ctx, controllers) {
           final titleCtrl = controllers[0];
           final patternCtrl = controllers[1];
           final c = ctx.tingColors;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              0,
-              20,
-              MediaQuery.of(ctx).viewInsets.bottom + 24,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const TingSheetHandle(),
-                Text(
-                  'Add Allowed Sender',
-                  style: TingTypography.screenTitle(c.textPrimary)
-                      .copyWith(fontSize: 18),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: titleCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  style: TingTypography.body(c.textPrimary),
-                  decoration: const InputDecoration(
-                    hintText: 'Label (e.g. OCBC or Superbank)',
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                0,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const TingSheetHandle(),
+                  Text(
+                    'Add Allowed Sender',
+                    style: TingTypography.screenTitle(c.textPrimary)
+                        .copyWith(fontSize: 18),
                   ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: patternCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  style: TingTypography.monoLog(c.textPrimary),
-                  decoration: const InputDecoration(
-                    hintText: 'Email or domain (e.g. ocbc.id)',
+                  const SizedBox(height: 6),
+                  Text(
+                    'Enter exact sender emails (recommended) or domains separated by commas.',
+                    style: TingTypography.caption(c.textMuted),
                   ),
-                ),
-                const SizedBox(height: 16),
-                TingPrimaryButton(
-                  label: 'Add Sender',
-                  onPressed: () async {
-                    if (patternCtrl.text.trim().isEmpty) return;
-                    await ref.read(emailIngestorProvider).addCustomSender(
-                          title: titleCtrl.text.trim(),
-                          pattern: patternCtrl.text.trim(),
-                        );
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                  },
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: titleCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    style: TingTypography.body(c.textPrimary),
+                    decoration: const InputDecoration(
+                      hintText: 'Label (e.g. OCBC or Superbank)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: patternCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    style: TingTypography.monoLog(c.textPrimary),
+                    decoration: const InputDecoration(
+                      hintText: 'Email or domain (e.g. noreply@ocbc.id)',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TingPrimaryButton(
+                    label: 'Add Sender',
+                    onPressed: () async {
+                      if (patternCtrl.text.trim().isEmpty) return;
+                      await ref.read(emailIngestorProvider).addCustomSender(
+                            title: titleCtrl.text.trim(),
+                            pattern: patternCtrl.text.trim(),
+                          );
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+                ],
+              ),
             ),
           );
         },
       ),
     );
+  }
+
+  Future<void> _openEditSenderSheet(EmailSenderGroup group) async {
+    final patterns = List<String>.from(group.patterns);
+    String? inlineError;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [group.title, ''],
+        builder: (ctx, controllers) {
+          final titleCtrl = controllers[0];
+          final addPatternCtrl = controllers[1];
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final c = ctx.tingColors;
+
+              void addPendingInput() {
+                final parsed = EmailSenderCatalog.normalizePatterns([
+                  addPatternCtrl.text,
+                ]);
+                if (parsed.isEmpty) return;
+                setModalState(() {
+                  for (final item in parsed) {
+                    if (!patterns.contains(item)) {
+                      patterns.add(item);
+                    }
+                  }
+                  addPatternCtrl.clear();
+                  inlineError = null;
+                });
+              }
+
+              return SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    0,
+                    20,
+                    MediaQuery.of(ctx).viewInsets.bottom + 24,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const TingSheetHandle(),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Edit Allowed Senders',
+                              style: TingTypography.screenTitle(c.textPrimary)
+                                  .copyWith(fontSize: 18),
+                            ),
+                          ),
+                          TingCircleIconButton(
+                            icon: LucideIcons.x,
+                            size: 32,
+                            iconSize: 15,
+                            onTap: () => Navigator.of(ctx).pop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Only emails matching these exact addresses or domains will be synced for this group.',
+                        style: TingTypography.caption(c.textMuted),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: titleCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        style: TingTypography.body(c.textPrimary),
+                        decoration: const InputDecoration(
+                          hintText: 'Group label',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: addPatternCtrl,
+                              keyboardType: TextInputType.emailAddress,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              style: TingTypography.monoLog(c.textPrimary),
+                              onSubmitted: (_) => addPendingInput(),
+                              decoration: const InputDecoration(
+                                hintText: 'Add email or domain',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: addPendingInput,
+                            child: Container(
+                              height: 48,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
+                              decoration: BoxDecoration(
+                                color: c.surfaceElevated,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: c.borderSubtle),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                'Add',
+                                style: TingTypography.caption(
+                                  c.textPrimary,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'ACTIVE PATTERNS (${patterns.length})',
+                        style: TingTypography.caption(
+                          c.textMuted,
+                          weight: FontWeight.w600,
+                        ).copyWith(letterSpacing: 0.7, fontSize: 11),
+                      ),
+                      const SizedBox(height: 8),
+                      if (patterns.isEmpty)
+                        Text(
+                          'Add at least one email address or domain before saving.',
+                          style: TingTypography.caption(c.textMuted),
+                        )
+                      else
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: patterns.map((p) {
+                            return Container(
+                              padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+                              decoration: BoxDecoration(
+                                color: c.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: c.borderSubtle),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      p,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TingTypography.monoLog(
+                                        c.textPrimary,
+                                      ).copyWith(fontSize: 11.5),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  GestureDetector(
+                                    onTap: () => setModalState(() {
+                                      patterns.remove(p);
+                                      inlineError = null;
+                                    }),
+                                    child: Icon(
+                                      LucideIcons.x,
+                                      size: 13,
+                                      color: c.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      if (inlineError != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          inlineError!,
+                          style: TingTypography.caption(c.semanticDanger),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      TingPrimaryButton(
+                        label: 'Save Senders',
+                        onPressed: () async {
+                          if (addPatternCtrl.text.trim().isNotEmpty) {
+                            addPendingInput();
+                          }
+                          if (patterns.isEmpty) {
+                            setModalState(() {
+                              inlineError =
+                                  'Keep at least one email address or domain.';
+                            });
+                            return;
+                          }
+                          await ref
+                              .read(emailIngestorProvider)
+                              .updateSenderGroup(
+                                id: group.id,
+                                title: titleCtrl.text.trim(),
+                                patterns: patterns,
+                              );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _confirmResetSenders() async {
+    final c = context.tingColors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: c.borderSubtle),
+        ),
+        title: Text(
+          'Reset allowed senders?',
+          style: TingTypography.sectionTitle(c.textPrimary),
+        ),
+        content: Text(
+          'Restores the built-in transactional sender list and clears custom sender groups.',
+          style: TingTypography.body(c.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: TingTypography.body(c.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Reset',
+              style: TingTypography.body(
+                c.semanticDanger,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(emailIngestorProvider).resetSenderGroupsToDefaults();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Allowed senders reset to defaults')),
+        );
+      }
+    }
   }
 
   Future<void> _confirmDisconnect() async {
@@ -1059,63 +1363,80 @@ class _DisconnectedCard extends StatelessWidget {
 class _SenderGroupRow extends StatelessWidget {
   const _SenderGroupRow({
     required this.group,
+    required this.onTap,
     required this.onToggle,
     this.onRemove,
   });
 
   final EmailSenderGroup group;
+  final VoidCallback onTap;
   final ValueChanged<bool> onToggle;
   final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
     final c = context.tingColors;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  group.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TingTypography.body(
-                    c.textPrimary,
-                    weight: FontWeight.w600,
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          group.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TingTypography.body(
+                            c.textPrimary,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '(${group.patterns.length})',
+                        style: TingTypography.caption(c.textMuted),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  group.subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TingTypography.monoLog(c.textMuted).copyWith(
-                    fontSize: 11.5,
+                  const SizedBox(height: 3),
+                  Text(
+                    group.displayPatterns,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TingTypography.monoLog(c.textMuted).copyWith(
+                      fontSize: 11.5,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          if (onRemove != null)
-            IconButton(
-              icon: Icon(LucideIcons.x, size: 15, color: c.textMuted),
-              visualDensity: VisualDensity.compact,
-              onPressed: onRemove,
+            if (onRemove != null)
+              IconButton(
+                icon: Icon(LucideIcons.x, size: 15, color: c.textMuted),
+                visualDensity: VisualDensity.compact,
+                onPressed: onRemove,
+              ),
+            const SizedBox(width: 6),
+            Switch(
+              value: group.enabled,
+              onChanged: onToggle,
+              activeTrackColor: c.semanticSafe,
+              activeThumbColor: const Color(0xFFF4F6F8),
+              inactiveTrackColor: c.surfaceElevated,
+              inactiveThumbColor: c.textMuted,
+              trackOutlineColor:
+                  const WidgetStatePropertyAll(Colors.transparent),
             ),
-          const SizedBox(width: 6),
-          Switch(
-            value: group.enabled,
-            onChanged: onToggle,
-            activeTrackColor: c.semanticSafe,
-            activeThumbColor: const Color(0xFFF4F6F8),
-            inactiveTrackColor: c.surfaceElevated,
-            inactiveThumbColor: c.textMuted,
-            trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -83,6 +83,51 @@ void main() {
       expect(EmailHtmlCleaner.inferSourceFromSender('bca@bca.co.id'), 'BCA');
       expect(EmailHtmlCleaner.inferSourceFromSender('tanya@jago.com'), 'Bank Jago');
       expect(EmailHtmlCleaner.inferSourceFromSender('info@account.netflix.com'), 'Netflix');
+      expect(
+        EmailHtmlCleaner.inferSourceFromSender('googleplay-noreply@google.com'),
+        'Google Play',
+      );
+    });
+
+    test('default EmailSenderCatalog blocks Google Alerts, YouTube digests, and marketing domains',
+        () {
+      final active = EmailSenderCatalog.activePatterns(
+        EmailSenderCatalog.defaults,
+      );
+
+      // Must reject noisy non-billing senders from root domains
+      for (final noisy in const [
+        'Google Alerts <googlealerts-noreply@google.com>',
+        'Google Security <no-reply@accounts.google.com>',
+        'YouTube <noreply@youtube.com>',
+        'Apple News <news@insideapple.apple.com>',
+        'BCA Promo <promo@marketing.bca.co.id>',
+        'Bank Jago Newsletter <newsletter@jago.com>',
+        'Shopee Promo <promo@mail.shopee.co.id>',
+      ]) {
+        expect(
+          EmailHtmlCleaner.matchesSenderAllowlist(noisy, active),
+          isFalse,
+          reason: 'Noisy sender must NOT match default allowlist: $noisy',
+        );
+      }
+
+      // Must accept genuine billing & transaction senders
+      for (final genuine in const [
+        'Bank BCA <bca@bca.co.id>',
+        'Bank Jago <tanya@jago.com>',
+        'Google Play <googleplay-noreply@google.com>',
+        'Google Payments <payments-noreply@google.com>',
+        'Apple <no_reply@email.apple.com>',
+        'Netflix <info@account.netflix.com>',
+        'Gojek <no-reply@gojek.com>',
+      ]) {
+        expect(
+          EmailHtmlCleaner.matchesSenderAllowlist(genuine, active),
+          isTrue,
+          reason: 'Genuine billing sender MUST match default allowlist: $genuine',
+        );
+      }
     });
   });
 
@@ -421,6 +466,82 @@ void main() {
       expect(secondSync.parsed, 0);
       expect(secondSync.duplicates, 2);
       expect((await db.watchAllTransactions().first).length, 2);
+    });
+
+    test(
+        'auto-upgrades legacy persisted sender allowlist while preserving ON/OFF toggles, user edits, and custom senders',
+        () async {
+      // Simulate legacy v1 persisted allowlist containing broad `google.com`,
+      // `youtube.com`, `jago.com`, a disabled group (`bca`), and a custom group.
+      final legacyJson = jsonEncode([
+        {
+          'id': 'bca',
+          'title': 'BCA',
+          'subtitle': 'bca@bca.co.id',
+          'patterns': ['bca@bca.co.id', 'bca.co.id', 'klikbca.com'],
+          'enabled': false,
+          'isCustom': false,
+        },
+        {
+          'id': 'subscriptions',
+          'title': 'Subscriptions',
+          'subtitle': 'apple.com, netflix.com, spotify.com',
+          'patterns': ['apple.com', 'google.com', 'youtube.com', 'netflix.com'],
+          'enabled': true,
+          'isCustom': false,
+        },
+        {
+          'id': 'custom_ocbc',
+          'title': 'OCBC',
+          'subtitle': 'noreply@ocbc.id',
+          'patterns': ['noreply@ocbc.id'],
+          'enabled': true,
+          'isCustom': true,
+        },
+      ]);
+
+      await db.setConfig('email_sender_whitelist', legacyJson);
+
+      final ingestor = EmailIngestor(
+        database: db,
+        pipeline: pipeline,
+        credentialsStore: credStore,
+      );
+
+      final upgraded = await ingestor.loadSenderGroups();
+      final bca = upgraded.firstWhere((g) => g.id == 'bca');
+      final subs = upgraded.firstWhere((g) => g.id == 'subscriptions');
+      final custom = upgraded.firstWhere((g) => g.id == 'custom_ocbc');
+
+      // Preserves user toggle state and custom senders
+      expect(bca.enabled, isFalse);
+      expect(bca.patterns, isNot(contains('bca.co.id')));
+      expect(subs.enabled, isTrue);
+      expect(subs.patterns, isNot(contains('google.com')));
+      expect(subs.patterns, isNot(contains('youtube.com')));
+      expect(subs.patterns, contains('googleplay-noreply@google.com'));
+      expect(subs.patterns, contains('no_reply@email.apple.com'));
+      expect(custom.patterns, ['noreply@ocbc.id']);
+
+      // User manual edit on a built-in group must be preserved across reloads
+      await ingestor.updateSenderGroup(
+        id: 'jago',
+        title: 'Bank Jago',
+        patterns: ['tanya@jago.com', 'custom-jago@jago.com'],
+      );
+      final afterEdit = await ingestor.loadSenderGroups();
+      final jago = afterEdit.firstWhere((g) => g.id == 'jago');
+      expect(jago.isUserEdited, isTrue);
+      expect(jago.patterns, ['tanya@jago.com', 'custom-jago@jago.com']);
+
+      // Reset restores built-in defaults cleanly
+      await ingestor.resetSenderGroupsToDefaults();
+      final afterReset = await ingestor.loadSenderGroups();
+      expect(afterReset.any((g) => g.id == 'custom_ocbc'), isFalse);
+      expect(
+        afterReset.firstWhere((g) => g.id == 'bca').enabled,
+        isTrue,
+      );
     });
   });
 }

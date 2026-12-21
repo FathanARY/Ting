@@ -322,7 +322,7 @@ class GmailRestClient implements EmailFetcherClient {
     final listUri = Uri.parse('$_gmailBase/messages').replace(
       queryParameters: {
         'q': q,
-        'maxResults': '50',
+        'maxResults': '100',
       },
     );
     final listJson = await _getJson(listUri.toString(), creds.accessToken);

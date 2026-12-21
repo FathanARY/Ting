@@ -119,4 +119,84 @@ void main() {
       expect(find.text('Google sign-in cancelled'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Allowed Senders rows display tightened patterns, support editing, and reset to defaults',
+    (tester) async {
+      final db = TingDatabase(
+        DatabaseConnection(
+          NativeDatabase.memory(),
+          closeStreamsSynchronously: true,
+        ),
+      );
+      addTearDown(db.close);
+
+      final store = EmailCredentialsStore(_MemorySecureStore());
+
+      tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            emailCredentialsStoreProvider.overrideWithValue(store),
+          ],
+          child: MaterialApp(
+            theme: TingTheme.dark(),
+            home: const EmailSyncScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll down to Allowed Senders and open Subscriptions editor
+      await tester.scrollUntilVisible(
+        find.text('Subscriptions'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Reset'), findsOneWidget);
+      await tester.tap(find.text('Subscriptions'));
+      await tester.pumpAndSettle();
+
+      // Specific Google billing address is visible; broad `google.com` is absent
+      expect(find.text('Edit Allowed Senders'), findsOneWidget);
+      expect(find.text('googleplay-noreply@google.com'), findsOneWidget);
+      expect(find.text('google.com'), findsNothing);
+
+      // Add a custom pattern to Subscriptions and save
+      await tester.enterText(
+        find.byType(TextField).last,
+        'billing@icloud-custom.example',
+      );
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      expect(find.text('billing@icloud-custom.example'), findsOneWidget);
+
+      await tester.tap(find.text('Save Senders'));
+      await tester.pumpAndSettle();
+
+      // Verify persisted edit, then reset to defaults
+      final rawAfterSave = await db.getConfig('email_sender_whitelist');
+      expect(rawAfterSave, contains('billing@icloud-custom.example'));
+
+      await tester.scrollUntilVisible(
+        find.text('Reset'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Reset'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset').last);
+      await tester.pumpAndSettle();
+
+      final rawAfterReset = await db.getConfig('email_sender_whitelist');
+      expect(rawAfterReset, isNot(contains('billing@icloud-custom.example')));
+    },
+  );
 }
