@@ -302,11 +302,11 @@ final class TingPlatformBridge: NSObject {
             presenter.present(picker, animated: true)
         }
 
-        switch AVCaptureDevice.authorizationStatus(for: .camera) {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             presentPicker()
         case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .camera) { granted in
+            AVCaptureDevice.requestAccess(for: .video) { granted in
                 Task { @MainActor in
                     if granted {
                         presentPicker()
