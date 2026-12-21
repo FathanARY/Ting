@@ -88,7 +88,7 @@ Every platform-specific capture channel has a single responsibility: convert its
 | **On-Device OCR** | `google_mlkit_text_recognition` | Shared Dart OCR for Android & iOS receipts |
 | **Share Sheet** | `receive_sharing_intent` | Shared Dart receiver + thin Android/iOS native entry points |
 | **Background Tasks** | `workmanager` | Android `WorkManager` (≥15m) & iOS `BGAppRefreshTask` |
-| **Local Notifications** | `flutter_local_notifications` | Daily subscription due reminders |
+| **Local Notifications** | `flutter_local_notifications` | Daily subscription due reminders & local auto-captured transaction alerts |
 | **Email Client** | Gmail REST API (`gmail.readonly`) + IMAP (`enough_mail`) | Pure Dart in `lib/features/ingestion/` |
 | **Native Android** | Kotlin (`NotificationListenerService` + SQLite queue + `MethodChannel` + `pdfbox-android` Apache-2.0 for PDF statement text extraction) | Thin capture, queue, file picker & PDF bridge only |
 | **Native iOS** | Swift (`ShareExtension` + `AppIntents` + App Groups + `PDFKit`) | Thin OS boundary extensions & PDF bridge only |
@@ -278,7 +278,7 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 - **Android Notification Capture (Android only):** Permission status toggle (deep-links to Android Notification Access settings), Whitelisted Apps checklist, "Test Sample Notification" simulator.
 - **Email Auto-Sync (Android & iOS):** Connect/Disconnect Gmail (OAuth) or IMAP, Sender Allowlist editor, Sync interval/status, "Sync Now" button.
 - **iOS Quick Capture Setup (iOS only):** Status of `AppIntents` registration, 1-click "Install Back Tap OCR Shortcut" button, step-by-step Back Tap / Automation checklist.
-- **Budget & Preferences:** Monthly budget target (IDR), reminder notification time.
+- **Budget & Preferences:** Monthly budget target (IDR), reminder notification time, and Transaction Alerts toggle (default ON — fires local OS notifications for auto-captured expenses/income, summarizing batches of >3 transactions and skipping manual entry / bulk statement imports).
 - **Local Backup & Export + Statement Import:** Save/Restore full lossless local database backup (Replace or Merge, excluding secure credentials); export transactions to Excel (`.xlsx`, all transactions or selected month); bulk import bank e-Statements (PDF, CSV, XLSX) with preview & same-day deduplication.
 - **Custom Parsers (`Settings → Data`):** Guided + Advanced Regex builder with live sample tester for unsupported banks/e-wallets (also accessible directly via `"Create Parser"` on `Raw Logs → Failed` cards).
 
@@ -360,7 +360,7 @@ All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are sto
 ### `app_configs` (Key-Value & Allowlists)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
-| `key` | `TEXT` | `PRIMARY KEY` | e.g., `monthly_budget_idr`, `android_pkg_whitelist`, `email_sender_whitelist`, `email_last_sync_at` |
+| `key` | `TEXT` | `PRIMARY KEY` | e.g., `monthly_budget_idr`, `android_pkg_whitelist`, `email_sender_whitelist`, `email_last_sync_at`, `transaction_alerts_enabled` |
 | `value` | `TEXT` | `NOT NULL` | Scalar or JSON-encoded string |
 | `updated_at` | `INTEGER` | `NOT NULL` | UTC epoch ms |
 
