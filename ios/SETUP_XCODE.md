@@ -1,4 +1,4 @@
-# Ting iOS Setup & SideStore Sideload Guide
+# Ting! iOS Setup & SideStore Sideload Guide
 
 All Swift source files, `ALTAppGroups` / dynamic App Groups resolution, URL schemes (`ting://`), `AppIntents`, `PDFKit` statement extraction, and `ShareExtension` code are ready in `ios/`.
 
@@ -8,8 +8,8 @@ All Swift source files, `ALTAppGroups` / dynamic App Groups resolution, URL sche
 
 ### 1A. Build via Codemagic (Recommended — 500 free macOS M2 min/month)
 1. Push this repository to GitHub (`git push origin main`).
-2. Sign in to [codemagic.io](https://codemagic.io) with GitHub → **Add application** → select `Ting` → choose **Flutter App (via `codemagic.yaml`)**.
-3. Click **Start new build** → select branch `main` & workflow **`Ting iOS SideStore IPA`**.
+2. Sign in to [codemagic.io](https://codemagic.io) with GitHub → **Add application** → select `TingApp` → choose **Flutter App (via `codemagic.yaml`)**.
+3. Click **Start new build** → select branch `main` & workflow **`Ting! iOS SideStore IPA`**.
 4. Once finished, download **`Ting-iOS-SideStore.ipa`** from the **Artifacts** tab (directly on your iPhone in Safari or via PC) → open **SideStore** → tap **`+`** → install.
 
 ### 1B. Build via GitHub Actions
@@ -18,8 +18,8 @@ All Swift source files, `ALTAppGroups` / dynamic App Groups resolution, URL sche
 3. Once complete, download the **`Ting-iOS-SideStore`** artifact ZIP and extract **`Ting-iOS-SideStore.ipa`** on your iPhone (Files app) → open **SideStore** → tap **`+`** → install.
 
 ### Optional Back Tap Shortcut (30 seconds on iPhone)
-- Open **Ting → Settings → Shortcuts & Back Tap** (or Apple **Shortcuts** app → **Ting — Log Screenshot**).
-- Create a 2-action Shortcut: **Take Screenshot** → **Scan Receipt Screenshot (Ting)**.
+- Open **Ting! → Settings → Shortcuts & Back Tap** (or Apple **Shortcuts** app → **Ting! — Log Screenshot**).
+- Create a 2-action Shortcut: **Take Screenshot** → **Scan Receipt Screenshot (Ting!)**.
 - Bind it in **iPhone Settings → Accessibility → Touch → Back Tap → Double Tap**.
 
 ---

@@ -1,11 +1,11 @@
-# Product Requirements Document (PRD) — Ting
+# Product Requirements Document (PRD) — Ting!
 
 | Field | Value |
 | --- | --- |
-| **Product Name** | Ting |
+| **Product Name** | Ting! |
 | **Category** | Personal Finance — Auto Expense & Subscription Tracker |
 | **Target Platforms** | Android (minSdk 26 / Android 8.0+) & iOS (iOS 16.0+) via Flutter |
-| **Distribution** | Personal-use sideload / local builds (not targeted for Play Store / App Store) |
+| **Distribution** | Open-source Android APK (GitHub Releases) & iOS SideStore sideload / local builds (not targeted for Play Store / App Store) |
 | **Primary Locale & Currency** | Indonesia (`id_ID`), Indonesian Rupiah (`IDR` / `Rp`) |
 | **Status** | Baseline v1.0 (Source of Truth) |
 
@@ -13,7 +13,7 @@
 
 ## 1. Product Overview
 
-**Ting** is a local-first, cross-platform mobile app that eliminates manual expense logging by automatically capturing financial transactions from Indonesian banks, digital banks, e-wallets, QRIS receipts, and recurring subscriptions.
+**Ting!** is a local-first, cross-platform mobile app that eliminates manual expense logging by automatically capturing financial transactions from Indonesian banks, digital banks, e-wallets, QRIS receipts, and recurring subscriptions.
 
 ### Core Principle: *One Brain, Multiple Ingestion Channels*
 Every platform-specific capture channel has a single responsibility: convert its input into a normalized `RawInput` payload. All parsing, deduplication, auto-categorization, and persistence happen inside one shared Dart core (`lib/core/`) backed by on-device SQLite.
@@ -96,7 +96,7 @@ Every platform-specific capture channel has a single responsibility: convert its
 ### Canonical Directory Structure
 
 ```text
-ting/
+TingApp/
 ├── docs/
 │   └── PRD.md
 ├── AGENTS.md

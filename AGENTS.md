@@ -1,4 +1,4 @@
-# AGENTS.md — Ting Engineering & Scope Guardrails
+# AGENTS.md — Ting! Engineering & Scope Guardrails
 
 This file governs all AI coding agents working in this repository. Keep every change strictly aligned with `docs/PRD.md` (product & behavior) and `docs/DESIGN.md` (visual & interaction spec).
 
