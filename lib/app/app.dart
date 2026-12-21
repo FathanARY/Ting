@@ -15,7 +15,7 @@ class TingApp extends ConsumerWidget {
         ref.watch(themeModeConfigProvider).valueOrNull ?? ThemeMode.dark;
 
     return MaterialApp(
-      title: 'Ting',
+      title: 'Ting!',
       debugShowCheckedModeBanner: false,
       theme: TingTheme.light(),
       darkTheme: TingTheme.dark(),

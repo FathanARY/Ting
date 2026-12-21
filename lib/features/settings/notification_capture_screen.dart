@@ -293,7 +293,7 @@ class _NotificationCaptureScreenState
         TestNotificationStatus.listenerDisabled =>
           'Enable Notification Access first to capture alerts',
         TestNotificationStatus.postPermissionDenied =>
-          'Allow notifications for Ting to send a test alert',
+          'Allow notifications for Ting! to send a test alert',
         TestNotificationStatus.unsupported =>
           'Notification Capture is available on Android devices',
       };

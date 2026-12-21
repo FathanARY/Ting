@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Ting</string>
+	<string>Ting!</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -56,9 +56,9 @@
 		<string>ting.periodic_email_sync</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Ting uses the camera to scan paper receipts on-device.</string>
+	<string>Ting! uses the camera to scan paper receipts on-device.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Ting reads selected receipt screenshots on-device to log expenses.</string>
+	<string>Ting! reads selected receipt screenshots on-device to log expenses.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

@@ -573,12 +573,12 @@ class BackupExportService {
     try {
       decoded = jsonDecode(rawContent);
     } catch (_) {
-      throw const FormatException('This file is not a valid Ting backup.');
+      throw const FormatException('This file is not a valid Ting! backup.');
     }
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('This file is not a valid Ting backup.');
+      throw const FormatException('This file is not a valid Ting! backup.');
     }
-    if (decoded['app'] != 'Ting') {
+    if (decoded['app'] != 'Ting' && decoded['app'] != 'Ting!') {
       throw const FormatException('Unsupported backup file format.');
     }
     final version = (decoded['schemaVersion'] as num?)?.toInt();

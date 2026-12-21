@@ -782,7 +782,7 @@ class MainActivity : FlutterActivity() {
             "Capture Test",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Local test alerts used to verify Ting notification capture"
+            description = "Local test alerts used to verify Ting! notification capture"
         }
         manager.createNotificationChannel(channel)
 

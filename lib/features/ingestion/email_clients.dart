@@ -255,8 +255,8 @@ class GmailRestClient implements EmailFetcherClient {
         ..headers.contentType = ContentType.html
         ..write(
           '<!doctype html><html><body style="font-family:sans-serif;background:#0B0D0F;color:#F4F6F8;padding:32px;text-align:center;">'
-          '<h2>${error == null ? 'Connected to Ting' : 'Sign-in cancelled'}</h2>'
-          '<p>You can close this tab and return to Ting.</p></body></html>',
+          '<h2>${error == null ? 'Connected to Ting!' : 'Sign-in cancelled'}</h2>'
+          '<p>You can close this tab and return to Ting!.</p></body></html>',
         );
       await callbackRequest.response.close();
 

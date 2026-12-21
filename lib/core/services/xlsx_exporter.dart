@@ -156,7 +156,7 @@ class XlsxExporter {
       )
       ..write('<sheetData>')
       ..write('<row r="1">')
-      ..write(_inlineStringCell('A1', 'Ting Summary', styleIndex: 1))
+      ..write(_inlineStringCell('A1', 'Ting! Summary', styleIndex: 1))
       ..write(_inlineStringCell('B1', 'Value', styleIndex: 1))
       ..write('</row>')
       ..write('<row r="2">')

@@ -647,7 +647,7 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Runs a raw notification or email through Ting\'s parser, deduplicator, and auto-categorizer.',
+                      'Runs a raw notification or email through Ting!\'s parser, deduplicator, and auto-categorizer.',
                       style: TingTypography.caption(c.textMuted),
                     ),
                     const SizedBox(height: 12),

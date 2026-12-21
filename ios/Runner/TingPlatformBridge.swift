@@ -314,7 +314,7 @@ final class TingPlatformBridge: NSObject {
                         result(
                             FlutterError(
                                 code: "CAMERA_DENIED",
-                                message: "Camera access denied. Enable camera permission for Ting in iPhone Settings.",
+                                message: "Camera access denied. Enable camera permission for Ting! in iPhone Settings.",
                                 details: nil
                             )
                         )
@@ -325,7 +325,7 @@ final class TingPlatformBridge: NSObject {
             result(
                 FlutterError(
                     code: "CAMERA_DENIED",
-                    message: "Camera access denied. Enable camera permission for Ting in iPhone Settings.",
+                    message: "Camera access denied. Enable camera permission for Ting! in iPhone Settings.",
                     details: nil
                 )
             )

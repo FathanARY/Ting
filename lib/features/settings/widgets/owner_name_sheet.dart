@@ -83,7 +83,7 @@ Future<void> showOwnerNameOnboardingSheet(
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Optional. Helps Ting recognize transfers sent to you as income and skip self-transfers between your own accounts.',
+                  'Optional. Helps Ting! recognize transfers sent to you as income and skip self-transfers between your own accounts.',
                   style: TingTypography.caption(c.textMuted),
                 ),
                 const SizedBox(height: 16),

@@ -8,7 +8,7 @@ import Foundation
 struct CaptureReceiptIntent: AppIntent {
     static let title: LocalizedStringResource = "Scan Receipt Screenshot"
     static let description = IntentDescription(
-        "Sends a screenshot or receipt image to Ting for on-device OCR logging."
+        "Sends a screenshot or receipt image to Ting! for on-device OCR logging."
     )
     static let openAppWhenRun: Bool = true
 
@@ -20,14 +20,14 @@ struct CaptureReceiptIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let image else {
-            return .result(dialog: "Opened Ting to scan a receipt.")
+            return .result(dialog: "Opened Ting! to scan a receipt.")
         }
         let ext = image.filename.split(separator: ".").last.map(String.init) ?? "jpg"
         guard let savedPath = TingAppGroupQueue.shared.writeMediaDataToSharedContainer(
             image.data,
             fileExtension: ext
         ) else {
-            return .result(dialog: "Could not save receipt image for Ting.")
+            return .result(dialog: "Could not save receipt image for Ting!.")
         }
 
         TingAppGroupQueue.shared.enqueue(
@@ -38,7 +38,7 @@ struct CaptureReceiptIntent: AppIntent {
         await MainActor.run {
             TingPlatformBridge.shared.notifyQueueUpdated()
         }
-        return .result(dialog: "Receipt sent to Ting.")
+        return .result(dialog: "Receipt sent to Ting!.")
     }
 }
 
@@ -46,7 +46,7 @@ struct CaptureReceiptIntent: AppIntent {
 struct IngestRawTextIntent: AppIntent {
     static let title: LocalizedStringResource = "Log Transaction Text"
     static let description = IntentDescription(
-        "Sends raw bank or e-wallet notification/SMS text to Ting for automatic parsing."
+        "Sends raw bank or e-wallet notification/SMS text to Ting! for automatic parsing."
     )
     static let openAppWhenRun: Bool = false
 
@@ -70,7 +70,7 @@ struct IngestRawTextIntent: AppIntent {
         await MainActor.run {
             TingPlatformBridge.shared.notifyQueueUpdated()
         }
-        return .result(dialog: "Queued transaction text for Ting.")
+        return .result(dialog: "Queued transaction text for Ting!.")
     }
 }
 
@@ -78,7 +78,7 @@ struct IngestRawTextIntent: AppIntent {
 struct QuickLogExpenseIntent: AppIntent {
     static let title: LocalizedStringResource = "Quick Log Expense"
     static let description = IntentDescription(
-        "Quickly logs an expense amount (IDR) and merchant into Ting."
+        "Quickly logs an expense amount (IDR) and merchant into Ting!."
     )
     static let openAppWhenRun: Bool = false
 
@@ -108,7 +108,7 @@ struct QuickLogExpenseIntent: AppIntent {
         await MainActor.run {
             TingPlatformBridge.shared.notifyQueueUpdated()
         }
-        return .result(dialog: "Queued Rp \(amountIdr) at \(label) in Ting.")
+        return .result(dialog: "Queued Rp \(amountIdr) at \(label) in Ting!.")
     }
 }
 

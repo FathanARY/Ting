@@ -161,7 +161,7 @@ class IosQuickCaptureScreen extends ConsumerWidget {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'Open Apple Shortcuts and add "Take Screenshot" → "Ting — Log Screenshot"',
+                                    'Open Apple Shortcuts and add "Take Screenshot" → "Ting! — Log Screenshot"',
                                   ),
                                 ),
                               );
@@ -203,7 +203,7 @@ class IosQuickCaptureScreen extends ConsumerWidget {
                         Divider(height: 1, indent: 56, color: c.borderSubtle),
                         const _SetupStepRow(
                           step: '3',
-                          title: 'Choose "Ting — Log Screenshot"',
+                          title: 'Choose "Ting! — Log Screenshot"',
                         ),
                       ],
                     ),
@@ -227,7 +227,7 @@ class IosQuickCaptureScreen extends ConsumerWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            'You can also share any receipt or PDF directly to Ting.',
+                            'You can also share any receipt or PDF directly to Ting!.',
                             style: TingTypography.caption(c.textSecondary)
                                 .copyWith(fontSize: 13),
                           ),
