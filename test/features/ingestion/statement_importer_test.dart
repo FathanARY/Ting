@@ -216,5 +216,61 @@ Tanggal,Keterangan,Jumlah
       expect(loaded.candidates.first.amount, 28000);
       expect(loaded.candidates.first.type, TransactionType.expense);
     });
+
+    test('flags statement rows matching configured owner name as unchecked Self-transfer', () async {
+      final db = TingDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.setConfig(AppConfigKeys.ownerName, 'Raka Pratama Putra Wijaya');
+
+      final tmpDir = await Directory.systemTemp.createTemp('ting_stmt_self_');
+      addTearDown(() => tmpDir.delete(recursive: true));
+      final csvFile = File('${tmpDir.path}/bca_self.csv');
+      await csvFile.writeAsString('''
+Periode,DESEMBER 2026
+Tanggal,Keterangan,Jumlah
+20/12,TRSF E-BANKING DB 20/12 RAKA PRATAMA PUTRA WIJAYA,"500,000.00 DB"
+20/12,TRSF E-BANKING CR 20/12 RAKA PRATAMA P,"500,000.00 CR"
+20/12,QRIS TOKO YUDA PUTRA JTNNGR,"53,000.00 DB"
+21/12,TRSF E-BANKING CR 21/12 BUDI SANTOSO,"250,000.00 CR"
+''');
+
+      final importer = StatementImporter(
+        database: db,
+        platform: _FakeStatementPlatform(),
+        ocrRecognizer: _FakeOcr(const {}),
+      );
+
+      final loaded = await importer.loadFile(
+        PickedStatementFile(
+          path: csvFile.path,
+          fileName: 'bca_self.csv',
+          extension: 'csv',
+        ),
+      );
+
+      expect(loaded.candidates, hasLength(4));
+      expect(loaded.candidates[0].isSelfTransfer, isTrue);
+      expect(loaded.candidates[0].selected, isFalse);
+      expect(loaded.candidates[1].isSelfTransfer, isTrue);
+      expect(loaded.candidates[1].selected, isFalse);
+      expect(loaded.candidates[2].isSelfTransfer, isFalse);
+      expect(loaded.candidates[2].selected, isTrue);
+      expect(loaded.candidates[3].isSelfTransfer, isFalse);
+      expect(loaded.candidates[3].selected, isTrue);
+
+      final summary = await importer.commitCandidates(loaded.candidates);
+      expect(summary.importedCount, 2);
+
+      final allTxs = await db.getAllTransactions();
+      expect(allTxs, hasLength(2));
+      expect(
+        allTxs.firstWhere((t) => t.amount == 53000).categoryId,
+        DefaultCategoryIds.transferOther,
+      );
+      expect(
+        allTxs.firstWhere((t) => t.amount == 250000).categoryId,
+        DefaultCategoryIds.income,
+      );
+    });
   });
 }

@@ -156,6 +156,8 @@ void main() {
       () async {
     final nowMs = DateTime(2026, 12, 19, 10, 0).toUtc().millisecondsSinceEpoch;
     await db.setConfig(AppConfigKeys.monthlyBudgetIdr, '6000000');
+    await db.setConfig(AppConfigKeys.ownerName, 'Raka Pratama Putra Wijaya');
+    await db.setConfig(AppConfigKeys.ownerNameAliases, '["Raka P W"]');
     await db.setConfig('email_last_sync_at', '123456789'); // excluded non-pref
     await db.upsertSubscription(
       SubscriptionsCompanion.insert(
@@ -225,6 +227,11 @@ void main() {
     expect(replacedTxs.length, 1);
     expect(replacedTxs.first.id, 'tx-1');
     expect(await db.getConfig(AppConfigKeys.monthlyBudgetIdr), '6000000');
+    expect(
+      await db.getConfig(AppConfigKeys.ownerName),
+      'Raka Pratama Putra Wijaya',
+    );
+    expect(await db.getConfig(AppConfigKeys.ownerNameAliases), '["Raka P W"]');
   });
 
   test('rejects invalid or non-Ting backup files cleanly', () {

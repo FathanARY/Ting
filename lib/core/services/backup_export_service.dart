@@ -156,6 +156,9 @@ class BackupExportService {
     AppConfigKeys.androidPkgWhitelist,
     AppConfigKeys.androidCustomApps,
     AppConfigKeys.emailSenderWhitelist,
+    AppConfigKeys.ownerName,
+    AppConfigKeys.ownerNameAliases,
+    AppConfigKeys.ownerNamePrompted,
   };
 
   /// Builds an Excel `.xlsx` workbook for either all transactions or a specific month.

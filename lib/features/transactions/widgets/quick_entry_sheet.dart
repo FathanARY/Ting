@@ -134,7 +134,11 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
     });
   }
 
-  void _onMerchantChanged(String value, List<CategoryRule> rules) {
+  void _onMerchantChanged(
+    String value,
+    List<CategoryRule> rules,
+    List<Category> categories,
+  ) {
     if (_manualCategoryChosen) return;
     final specs = rules
         .map(
@@ -147,7 +151,15 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
           ),
         )
         .toList();
-    final match = _categorizer.match(merchant: value, rules: specs);
+    final categoryTypesById = {
+      for (final c in categories) c.id: c.type,
+    };
+    final match = _categorizer.match(
+      merchant: value,
+      rules: specs,
+      transactionType: _type,
+      categoryTypesById: categoryTypesById,
+    );
     setState(() {
       if (match != null) {
         _categoryId = match.categoryId;
@@ -216,7 +228,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
               radius: 14,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               backgroundColor: c.surfaceElevated,
-              onTap: _scanning ? null : () => _startReceiptScan(rules),
+              onTap: _scanning ? null : () => _startReceiptScan(rules, categories),
               child: Row(
                 children: [
                   Icon(
@@ -259,8 +271,12 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                     _categoryId = t == TransactionType.income
                         ? DefaultCategoryIds.income
                         : DefaultCategoryIds.foodDrink;
+                    _isAutoMatched = false;
                   }
                 });
+                if (!_manualCategoryChosen && _merchantCtrl.text.isNotEmpty) {
+                  _onMerchantChanged(_merchantCtrl.text, rules, categories);
+                }
               },
             ),
             const SizedBox(height: 18),
@@ -285,7 +301,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
               controller: _merchantCtrl,
               textCapitalization: TextCapitalization.words,
               style: TingTypography.body(c.textPrimary),
-              onChanged: (v) => _onMerchantChanged(v, rules),
+              onChanged: (v) => _onMerchantChanged(v, rules, categories),
               decoration: InputDecoration(
                 hintText: 'Merchant or description',
                 prefixIcon: Icon(
@@ -648,6 +664,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
 
   Future<void> _startReceiptScan(
     List<CategoryRule> rules,
+    List<Category> categories,
   ) async {
     FocusScope.of(context).unfocus();
     final choice = await showModalBottomSheet<String>(
@@ -819,7 +836,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
             }
             if (outcome.merchant.isNotEmpty) {
               _merchantCtrl.text = outcome.merchant;
-              _onMerchantChanged(outcome.merchant, rules);
+              _onMerchantChanged(outcome.merchant, rules, categories);
             }
             if (outcome.sourceApp.isNotEmpty) {
               _sourceApp = outcome.sourceApp;

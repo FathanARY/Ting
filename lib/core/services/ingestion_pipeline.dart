@@ -10,6 +10,7 @@ import '../models/raw_input.dart';
 import '../parser/auto_categorizer.dart';
 import '../parser/custom_parser_rule.dart';
 import '../parser/deduplicator.dart';
+import '../parser/owner_name_matcher.dart';
 import '../parser/subscription_matcher.dart';
 import '../parser/transaction_parser.dart';
 
@@ -153,10 +154,23 @@ class IngestionPipeline {
       );
     }
 
-    // 3. Deterministic pure-Dart parsing (including enabled user custom rules).
+    // 3. Deterministic pure-Dart parsing (including enabled user custom rules
+    //    and locally configured Account Owner profile for recipient/self-transfer rules).
     final customRulesRaw = await _db.getConfig(AppConfigKeys.customParserRules);
     final customRules = CustomParserRule.decodeList(customRulesRaw);
-    final outcome = parser.parse(input, customRules: customRules);
+    final ownerName = (await _db.getConfig(AppConfigKeys.ownerName) ?? '').trim();
+    final ownerAliases = OwnerProfile.decodeAliases(
+      await _db.getConfig(AppConfigKeys.ownerNameAliases),
+    );
+    final ownerProfile = OwnerProfile(
+      primaryName: ownerName,
+      aliases: ownerAliases,
+    );
+    final outcome = parser.parse(
+      input,
+      customRules: customRules,
+      ownerProfile: ownerProfile,
+    );
     switch (outcome) {
       case ParseIgnored(:final reason):
         await _db.updateRawLog(
@@ -247,8 +261,12 @@ class IngestionPipeline {
           );
         }
 
-        // 5. Auto-categorization against user/default keyword rules.
+        // 5. Auto-categorization against user/default keyword rules (type-aware).
         final ruleRows = await _db.getAllCategoryRules();
+        final categoryRows = await _db.getAllCategories();
+        final categoryTypesById = {
+          for (final c in categoryRows) c.id: c.type,
+        };
         final specs = ruleRows
             .map(
               (r) => CategoryRuleSpec(
@@ -265,6 +283,8 @@ class IngestionPipeline {
           merchant: transaction.merchant,
           rawText: input.rawText,
           rules: specs,
+          transactionType: transaction.type,
+          categoryTypesById: categoryTypesById,
         );
 
         final fallbackCategoryId = transaction.type == TransactionType.income

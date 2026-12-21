@@ -30,6 +30,9 @@ class AppConfigKeys {
   static const String emailLastSyncError = 'email_last_sync_error';
   static const String emailSyncIntervalMinutes = 'email_sync_interval_minutes';
   static const String customParserRules = 'custom_parser_rules';
+  static const String ownerName = 'owner_name';
+  static const String ownerNameAliases = 'owner_name_aliases';
+  static const String ownerNamePrompted = 'owner_name_prompted';
 }
 
 /// Default Indonesian categories and keyword rules per docs/PRD.md Section 5.3.

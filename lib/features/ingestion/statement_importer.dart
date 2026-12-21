@@ -13,6 +13,7 @@ import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/parser/auto_categorizer.dart';
 import '../../core/parser/deduplicator.dart';
+import '../../core/parser/owner_name_matcher.dart';
 import '../../core/parser/statement_parser.dart';
 import '../../core/parser/subscription_matcher.dart';
 import 'share_ocr_ingestor.dart';
@@ -63,6 +64,7 @@ class StatementImportCandidate {
     required this.rawHash,
     this.note,
     this.isDuplicate = false,
+    this.isSelfTransfer = false,
     this.duplicateReason,
     this.matchedTransactionId,
     required this.selected,
@@ -78,6 +80,7 @@ class StatementImportCandidate {
   final String rawHash;
   final String? note;
   final bool isDuplicate;
+  final bool isSelfTransfer;
   final String? duplicateReason;
   final String? matchedTransactionId;
   final bool selected;
@@ -97,6 +100,7 @@ class StatementImportCandidate {
       rawHash: rawHash,
       note: note,
       isDuplicate: isDuplicate,
+      isSelfTransfer: isSelfTransfer,
       duplicateReason: duplicateReason,
       matchedTransactionId: matchedTransactionId,
       selected: selected ?? this.selected,
@@ -257,6 +261,7 @@ class StatementImporter {
     this.statementParser = const StatementParser(),
     this.categorizer = const AutoCategorizer(),
     this.subscriptionMatcher = const SubscriptionMatcher(),
+    this.ownerMatcher = const OwnerNameMatcher(),
     Uuid? uuid,
   })  : _db = database,
         platform = platform ?? MethodChannelStatementPlatform(),
@@ -269,6 +274,7 @@ class StatementImporter {
   final StatementParser statementParser;
   final AutoCategorizer categorizer;
   final SubscriptionMatcher subscriptionMatcher;
+  final OwnerNameMatcher ownerMatcher;
   final Uuid _uuid;
 
   /// Loads, extracts, parses, and deduplicates a statement file for preview.
@@ -411,6 +417,14 @@ class StatementImporter {
 
     final existingTxs = await _db.getAllTransactions();
     final existingLogs = await _db.getAllRawLogs();
+    final ownerName = (await _db.getConfig(AppConfigKeys.ownerName) ?? '').trim();
+    final ownerAliases = OwnerProfile.decodeAliases(
+      await _db.getConfig(AppConfigKeys.ownerNameAliases),
+    );
+    final ownerProfile = OwnerProfile(
+      primaryName: ownerName,
+      aliases: ownerAliases,
+    );
 
     final existingHashes = <String, String?>{};
     for (final tx in existingTxs) {
@@ -467,6 +481,10 @@ class StatementImporter {
         }
       }
 
+      final isSelfTransfer = ownerProfile.isConfigured &&
+          (ownerMatcher.containsOwnerInStatement(draft.merchant, ownerProfile) ||
+              ownerMatcher.containsOwnerInStatement(draft.rawLine, ownerProfile));
+
       candidates.add(
         StatementImportCandidate(
           id: 'stmt_cand_$i',
@@ -479,9 +497,10 @@ class StatementImporter {
           rawHash: rawHash,
           note: draft.note,
           isDuplicate: isDup,
+          isSelfTransfer: isSelfTransfer,
           duplicateReason: reason,
           matchedTransactionId: matchedTxId,
-          selected: !isDup,
+          selected: !isDup && !isSelfTransfer,
         ),
       );
     }
@@ -506,6 +525,10 @@ class StatementImporter {
     }
 
     final ruleRows = await _db.getAllCategoryRules();
+    final categoryRows = await _db.getAllCategories();
+    final categoryTypesById = {
+      for (final c in categoryRows) c.id: c.type,
+    };
     final specs = ruleRows
         .map(
           (r) => CategoryRuleSpec(
@@ -533,6 +556,8 @@ class StatementImporter {
           merchant: item.merchant,
           rawText: item.rawLine,
           rules: specs,
+          transactionType: item.type,
+          categoryTypesById: categoryTypesById,
         );
         final fallbackCategory = item.type == TransactionType.income
             ? DefaultCategoryIds.income

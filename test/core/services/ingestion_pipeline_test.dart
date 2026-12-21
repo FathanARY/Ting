@@ -4,6 +4,7 @@ import 'package:ting/core/database/default_seeds.dart';
 import 'package:ting/core/database/ting_database.dart';
 import 'package:ting/core/models/domain_enums.dart';
 import 'package:ting/core/models/raw_input.dart';
+import 'package:ting/core/parser/owner_name_matcher.dart';
 import 'package:ting/core/services/ingestion_pipeline.dart';
 import 'package:ting/core/services/sample_data_service.dart';
 
@@ -166,5 +167,104 @@ void main() {
     expect(await db.watchRawLogs().first, isEmpty);
     // Categories & rules remain intact!
     expect((await db.getAllCategories()).length, 7);
+  });
+
+  test('end-to-end Jago email with "pakai" footer lands in Transfer & Others, not Transport', () async {
+    await db.setConfig(AppConfigKeys.ownerName, 'Raka Pratama Putra Wijaya');
+    const jagoEmail = '''
+Kamu telah membayar ke toko yuda putra, JTNNGR💸
+Halo RAKA PRATAMA PUTRA WIJAYA,
+Terima kasih sudah bertransaksi dengan Jago! Kamu baru saja mengirimkan uang, berikut rinciannya:
+Ringkasan transaksi
+Dari
+100012345678
+Ke
+toko yuda putra, JTNNGR
+9360091400000000001
+Jumlah
+Rp 53.000
+Tanggal Transaksi
+21 December 2026, 17:39 WIB
+Status Transaksi
+Berhasil
+Nama Acquirer
+GoPay
+Lokasi Merchant
+SUMEDANG
+Enaknya pakai Jago, Atur Uang #SesuaiMaumu
+''';
+
+    final res = await pipeline.ingest(
+      RawInput(
+        sourceApp: 'Bank Jago',
+        rawText: jagoEmail,
+        timestamp: DateTime(2026, 12, 21, 17, 39),
+        captureMethod: CaptureMethod.email,
+      ),
+    );
+
+    expect(res.status, RawLogStatus.parsed);
+    final tx = await db.getTransactionById(res.transactionId!);
+    expect(tx, isNotNull);
+    expect(tx!.amount, 53000);
+    expect(tx.type, TransactionType.expense.dbValue);
+    expect(tx.merchant, 'toko yuda putra');
+    expect(tx.categoryId, DefaultCategoryIds.transferOther);
+    expect(tx.isAutoCategorized, isFalse);
+  });
+
+  test('uses configured owner profile in pipeline for recipient income and self-transfer filtering', () async {
+    await db.setConfig(AppConfigKeys.ownerName, 'Raka Pratama Putra Wijaya');
+    await db.setConfig(
+      AppConfigKeys.ownerNameAliases,
+      OwnerProfile.encodeAliases(['Raka P W']),
+    );
+
+    // 1. OCR receipt from friend -> income categorized as Income (not hijacked by expense rules)
+    final ocrRes = await pipeline.ingest(
+      RawInput(
+        sourceApp: 'Unknown',
+        rawText:
+            'Transfer Berhasil\nPengirim: BUDI SANTOSO\nPenerima: RAKA PRATAMA P\nNominal: Rp 250.000\nEnaknya pakai Jago',
+        timestamp: DateTime(2026, 12, 21, 18, 0),
+        captureMethod: CaptureMethod.ocrShare,
+      ),
+    );
+    expect(ocrRes.status, RawLogStatus.parsed);
+    final incomeTx = await db.getTransactionById(ocrRes.transactionId!);
+    expect(incomeTx, isNotNull);
+    expect(incomeTx!.type, TransactionType.income.dbValue);
+    expect(incomeTx.merchant, 'Budi Santoso');
+    expect(incomeTx.categoryId, DefaultCategoryIds.income);
+
+    // 2. Outgoing self-transfer email/notif -> ignored in raw_logs
+    final selfOut = await pipeline.ingest(
+      RawInput(
+        sourceApp: 'BCA',
+        rawText:
+            'BCA mobile: Transfer sebesar Rp 500.000 ke RAKA PRATAMA PUTRA WIJAYA berhasil.',
+        timestamp: DateTime(2026, 12, 21, 18, 5),
+        captureMethod: CaptureMethod.androidNotif,
+      ),
+    );
+    expect(selfOut.status, RawLogStatus.ignored);
+    expect(selfOut.transactionId, isNull);
+
+    // 3. Incoming side of self-transfer -> also ignored in raw_logs
+    final selfIn = await pipeline.ingest(
+      RawInput(
+        sourceApp: 'Bank Jago',
+        rawText:
+            'Jago: Uang masuk Rp 500.000 ke Kantong Utama dari RAKA P W.',
+        timestamp: DateTime(2026, 12, 21, 18, 6),
+        captureMethod: CaptureMethod.androidNotif,
+      ),
+    );
+    expect(selfIn.status, RawLogStatus.ignored);
+    expect(selfIn.transactionId, isNull);
+
+    // Only the 1 genuine income transaction was created.
+    final allTxs = await db.getAllTransactions();
+    expect(allTxs, hasLength(1));
   });
 }

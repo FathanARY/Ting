@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../parser/owner_name_matcher.dart';
 import 'default_seeds.dart';
 import 'ting_database.dart';
 
@@ -55,6 +56,34 @@ final monthlyBudgetIdrProvider = StreamProvider<int>((ref) {
       .watch(databaseProvider)
       .watchConfig(AppConfigKeys.monthlyBudgetIdr)
       .map((val) => int.tryParse(val ?? '') ?? 0);
+});
+
+final ownerNameConfigProvider = StreamProvider<String>((ref) {
+  return ref
+      .watch(databaseProvider)
+      .watchConfig(AppConfigKeys.ownerName)
+      .map((val) => (val ?? '').trim());
+});
+
+final ownerNameAliasesConfigProvider = StreamProvider<List<String>>((ref) {
+  return ref
+      .watch(databaseProvider)
+      .watchConfig(AppConfigKeys.ownerNameAliases)
+      .map(OwnerProfile.decodeAliases);
+});
+
+final ownerProfileProvider = Provider<OwnerProfile>((ref) {
+  final primary = ref.watch(ownerNameConfigProvider).valueOrNull ?? '';
+  final aliases =
+      ref.watch(ownerNameAliasesConfigProvider).valueOrNull ?? const [];
+  return OwnerProfile(primaryName: primary, aliases: aliases);
+});
+
+final ownerNamePromptedProvider = StreamProvider<bool>((ref) {
+  return ref
+      .watch(databaseProvider)
+      .watchConfig(AppConfigKeys.ownerNamePrompted)
+      .map((val) => val?.trim() == 'true');
 });
 
 final themeModeConfigProvider = StreamProvider<ThemeMode>((ref) {

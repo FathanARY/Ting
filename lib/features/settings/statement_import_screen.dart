@@ -11,7 +11,7 @@ import '../../core/parser/statement_parser.dart';
 import '../../core/utils/idr_formatter.dart';
 import '../ingestion/statement_importer.dart';
 
-enum _PreviewFilter { all, newOnly, duplicatesOnly }
+enum _PreviewFilter { all, newOnly, duplicatesOnly, selfTransfersOnly }
 
 const List<String> _kBankSourceOptions = [
   'Auto',
@@ -156,7 +156,10 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
     final outcome = _outcome;
     final totalCount = _candidates.length;
     final dupCount = _candidates.where((e) => e.isDuplicate).length;
-    final newCount = totalCount - dupCount;
+    final selfTransferCount = _candidates.where((e) => e.isSelfTransfer).length;
+    final newCount = _candidates
+        .where((e) => !e.isDuplicate && !e.isSelfTransfer)
+        .length;
     final selectedCount = _candidates.where((e) => e.selected).length;
 
     final visible = _candidates.where((item) {
@@ -164,9 +167,11 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
         case _PreviewFilter.all:
           return true;
         case _PreviewFilter.newOnly:
-          return !item.isDuplicate;
+          return !item.isDuplicate && !item.isSelfTransfer;
         case _PreviewFilter.duplicatesOnly:
           return item.isDuplicate;
+        case _PreviewFilter.selfTransfersOnly:
+          return item.isSelfTransfer;
       }
     }).toList();
 
@@ -397,7 +402,8 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
                                     .map(
                                       (item) => item.copyWith(
                                         selected: selectNew
-                                            ? !item.isDuplicate
+                                            ? (!item.isDuplicate &&
+                                                !item.isSelfTransfer)
                                             : false,
                                       ),
                                     )
@@ -445,6 +451,18 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
                               active: _filter == _PreviewFilter.duplicatesOnly,
                               onTap: () => setState(
                                 () => _filter = _PreviewFilter.duplicatesOnly,
+                              ),
+                            ),
+                          ],
+                          if (selfTransferCount > 0) ...[
+                            const SizedBox(width: 8),
+                            _FilterPill(
+                              label: 'Self-transfer ($selfTransferCount)',
+                              active:
+                                  _filter == _PreviewFilter.selfTransfersOnly,
+                              onTap: () => setState(
+                                () =>
+                                    _filter = _PreviewFilter.selfTransfersOnly,
                               ),
                             ),
                           ],
@@ -819,6 +837,25 @@ class _CandidateTile extends StatelessWidget {
                           'Already recorded',
                           style: TingTypography.caption(
                             c.semanticWarning,
+                            weight: FontWeight.w600,
+                          ).copyWith(fontSize: 10.5),
+                        ),
+                      ),
+                    if (item.isSelfTransfer)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.surfaceElevated,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: c.borderSubtle),
+                        ),
+                        child: Text(
+                          'Self-transfer',
+                          style: TingTypography.caption(
+                            c.textSecondary,
                             weight: FontWeight.w600,
                           ).copyWith(fontSize: 10.5),
                         ),
