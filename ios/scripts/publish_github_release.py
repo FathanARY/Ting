@@ -115,9 +115,16 @@ def get_or_create_release(repo: str, tag: str, token: str) -> dict:
             "generate_release_notes": True,
         },
     )
-    if status not in (200, 201):
-        raise RuntimeError(f"Failed to create release {tag} (HTTP {status}): {body.decode('utf-8', 'replace')}")
-    return json.loads(body.decode("utf-8"))
+    if status in (200, 201):
+        return json.loads(body.decode("utf-8"))
+    if status == 422:
+        # Parallel build created the release at the exact same moment — re-query cleanly.
+        retry_status, retry_body = github_request(
+            "GET", f"{API_BASE}/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}", token
+        )
+        if retry_status == 200:
+            return json.loads(retry_body.decode("utf-8"))
+    raise RuntimeError(f"Failed to create release {tag} (HTTP {status}): {body.decode('utf-8', 'replace')}")
 
 
 def delete_asset_if_present(repo: str, release: dict, asset_name: str, token: str) -> None:
@@ -128,7 +135,7 @@ def delete_asset_if_present(repo: str, release: dict, asset_name: str, token: st
             status, body = github_request(
                 "DELETE", f"{API_BASE}/repos/{repo}/releases/assets/{asset_id}", token
             )
-            if status not in (200, 204):
+            if status not in (200, 204, 404):
                 raise RuntimeError(
                     f"Failed to delete existing asset '{asset_name}' (HTTP {status}): {body.decode('utf-8', 'replace')}"
                 )
@@ -211,47 +218,80 @@ def download_existing_checksums(repo: str, release: dict, token: str) -> str:
     return ""
 
 
+def content_type_for_asset(asset_name: str) -> str:
+    if asset_name.lower().endswith(".apk"):
+        return "application/vnd.android.package-archive"
+    if asset_name.lower().endswith(".txt"):
+        return "text/plain"
+    return "application/octet-stream"
+
+
+def parse_cli_targets(argv: list[str], tag: str) -> list[tuple[Path, str]]:
+    if len(argv) >= 3 and argv[1] == "--files":
+        targets: list[tuple[Path, str]] = []
+        for raw_path in argv[2:]:
+            path = Path(raw_path).resolve()
+            if not path.is_file():
+                raise FileNotFoundError(f"asset file not found: {path}")
+            targets.append((path, path.name))
+        return targets
+
+    asset_path = Path(argv[1]).resolve()
+    if not asset_path.is_file():
+        raise FileNotFoundError(f"asset file not found: {asset_path}")
+    raw_asset_name = argv[2] if len(argv) >= 3 else "Ting-{version}-iOS-SideStore.ipa"
+    return [(asset_path, raw_asset_name.replace("{version}", tag))]
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
-        print("Usage: publish_github_release.py <path-to-ipa> [asset-name]", file=sys.stderr)
+    if len(argv) < 2 or (argv[1] == "--files" and len(argv) < 3):
+        print(
+            "Usage:\n"
+            "  publish_github_release.py <path-to-asset> [asset-name]\n"
+            "  publish_github_release.py --files <file1> [file2 ...]",
+            file=sys.stderr,
+        )
         return 2
 
-    ipa_path = Path(argv[1]).resolve()
-    raw_asset_name = argv[2] if len(argv) >= 3 else "Ting-{version}-iOS-SideStore.ipa"
-
-    if not ipa_path.is_file():
-        print(f"error: asset file not found: {ipa_path}", file=sys.stderr)
+    repo_root = Path(__file__).resolve().parents[2]
+    tag = resolve_tag(repo_root / "pubspec.yaml")
+    try:
+        targets = parse_cli_targets(argv, tag)
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
 
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     if not token:
+        listed = ", ".join(str(p) for p, _ in targets)
         print(
             "GITHUB_TOKEN is not configured — skipping automatic GitHub Release upload.\n"
             "To enable auto-publish, add GITHUB_TOKEN to the 'github_release' environment group in Codemagic.\n"
-            f"Artifact remains downloadable from Codemagic Artifacts: {ipa_path}"
+            f"Artifacts remain downloadable from Codemagic Artifacts: {listed}"
         )
         return 0
 
     repo = os.environ.get("GITHUB_REPO", "FathanARY/TingApp").strip() or "FathanARY/TingApp"
-    repo_root = Path(__file__).resolve().parents[2]
-    tag = resolve_tag(repo_root / "pubspec.yaml")
-    asset_name = raw_asset_name.replace("{version}", tag)
-    ipa_sha256 = sha256_file(ipa_path)
-
-    print(f"Publishing '{asset_name}' to https://github.com/{repo}/releases/tag/{tag}")
-    print(f"SHA-256: {ipa_sha256}")
-
     release = get_or_create_release(repo, tag, token)
     release_id = int(release["id"])
 
-    delete_asset_if_present(repo, release, asset_name, token)
-    upload_asset(repo, release_id, ipa_path, asset_name, "application/octet-stream", token)
+    uploaded_hashes: list[tuple[str, str]] = []
+    for file_path, asset_name in targets:
+        digest = sha256_file(file_path)
+        print(f"Publishing '{asset_name}' to https://github.com/{repo}/releases/tag/{tag}")
+        print(f"SHA-256: {digest}")
+        delete_asset_if_present(repo, release, asset_name, token)
+        upload_asset(repo, release_id, file_path, asset_name, content_type_for_asset(asset_name), token)
+        uploaded_hashes.append((asset_name, digest))
 
-    existing_sums = download_existing_checksums(repo, release, token)
-    updated_sums = merge_checksum_lines(existing_sums, asset_name, ipa_sha256)
+    # Re-fetch release metadata right before updating SHA256SUMS.txt so concurrent builds merge cleanly.
+    release = get_or_create_release(repo, tag, token)
+    checksums = download_existing_checksums(repo, release, token)
+    for asset_name, digest in uploaded_hashes:
+        checksums = merge_checksum_lines(checksums, asset_name, digest)
 
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as tmp:
-        tmp.write(updated_sums)
+        tmp.write(checksums)
         tmp_path = Path(tmp.name)
 
     try:
@@ -260,7 +300,8 @@ def main(argv: list[str]) -> int:
     finally:
         tmp_path.unlink(missing_ok=True)
 
-    print(f"Published {asset_name} & updated SHA256SUMS.txt on {release.get('html_url', tag)}")
+    names = ", ".join(name for name, _ in uploaded_hashes)
+    print(f"Published {names} & updated SHA256SUMS.txt on {release.get('html_url', tag)}")
     return 0
 
 
