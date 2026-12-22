@@ -47,16 +47,23 @@ class _TingShellState extends ConsumerState<TingShell>
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      ref.read(androidNotifBridgeProvider).initialize();
-      ref.read(iosShortcutBridgeProvider).initialize();
-      final reminders = ref.read(reminderServiceProvider);
-      await reminders.initialize();
-      await ref.read(transactionAlertServiceProvider).ensurePermissionsIfEnabled();
-      final reminderTime =
-          await ref.read(databaseProvider).getConfig('reminder_time') ?? '09:00';
-      await BackgroundWorker.scheduleDailyReminders(reminderTime);
-      ref.read(emailIngestorProvider).syncIfStale();
-      _initShareSheetListener();
+      try {
+        ref.read(androidNotifBridgeProvider).initialize();
+        ref.read(iosShortcutBridgeProvider).initialize();
+        final reminders = ref.read(reminderServiceProvider);
+        await reminders.initialize();
+        await ref
+            .read(transactionAlertServiceProvider)
+            .ensurePermissionsIfEnabled();
+        final reminderTime =
+            await ref.read(databaseProvider).getConfig('reminder_time') ??
+                '09:00';
+        await BackgroundWorker.scheduleDailyReminders(reminderTime);
+        ref.read(emailIngestorProvider).syncIfStale();
+        _initShareSheetListener();
+      } catch (_) {
+        // Never allow background/platform setup issues to block onboarding UI.
+      }
       await _maybePromptOwnerName();
     });
   }
@@ -65,8 +72,12 @@ class _TingShellState extends ConsumerState<TingShell>
     if (_ownerPromptChecked || !mounted) return;
     _ownerPromptChecked = true;
     final db = ref.read(databaseProvider);
-    final prompted = await db.getConfig(AppConfigKeys.ownerNamePrompted);
-    final existingName = await db.getConfig(AppConfigKeys.ownerName);
+    final results = await Future.wait<String?>([
+      db.getConfig(AppConfigKeys.ownerNamePrompted),
+      db.getConfig(AppConfigKeys.ownerName),
+    ]);
+    final prompted = results[0];
+    final existingName = results[1];
     if (!mounted) return;
     if (prompted != 'true' &&
         (existingName == null || existingName.trim().isEmpty)) {
@@ -76,6 +87,7 @@ class _TingShellState extends ConsumerState<TingShell>
 
   void _initShareSheetListener() {
     if (kIsWeb ||
+        WidgetsBinding.instance is! WidgetsFlutterBinding ||
         (defaultTargetPlatform != TargetPlatform.android &&
             defaultTargetPlatform != TargetPlatform.iOS)) {
       return;

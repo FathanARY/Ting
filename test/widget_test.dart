@@ -169,6 +169,17 @@ void main() {
           child: const TingApp(),
         ),
       );
+      // Wait deterministically for TingShell's async post-frame startup checks
+      // (SQLite seed + config read) to schedule the onboarding modal sheet.
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        if (find.text("What's your name?").evaluate().isNotEmpty) {
+          break;
+        }
+      }
       await tester.pumpAndSettle();
 
       // 1. Optional first-launch prompt appears and can be skipped cleanly.
