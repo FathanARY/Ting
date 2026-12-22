@@ -40,10 +40,10 @@ Capture bank notifications, transaction emails, QRIS receipts, and bank e-Statem
 
 ### iOS (iOS 16.0+ — SideStore Sideload or Local Xcode)
 
-iOS releases are built on macOS M2 via **Codemagic** and published as an unsigned **`Ting-iOS-SideStore.ipa`** (complete with **Email Auto-Sync**, **Apple Shortcuts / Back Tap OCR (`AppIntents`)**, **Share Sheet OCR**, and **Bulk e-Statement Import**).
+iOS releases are built on macOS M2 via **Codemagic** and published as an unsigned **`Ting-v*-iOS-SideStore.ipa`** (complete with **Email Auto-Sync**, **Apple Shortcuts / Back Tap OCR (`AppIntents`)**, **Share Sheet OCR**, and **Bulk e-Statement Import**).
 
-1. Download **`Ting-iOS-SideStore.ipa`** from [GitHub Releases](https://github.com/FathanARY/TingApp/releases/latest) onto your iPhone.
-2. Open **SideStore** (or AltStore) → tap **`+`** → select `Ting-iOS-SideStore.ipa`. SideStore automatically re-signs the app and rewrites `ALTAppGroups` using **1 App ID** (no Mac required).
+1. Download **`Ting-v*-iOS-SideStore.ipa`** from [GitHub Releases](https://github.com/FathanARY/TingApp/releases/latest) onto your iPhone.
+2. Open **SideStore** (or AltStore) → tap **`+`** → select `Ting-v*-iOS-SideStore.ipa`. SideStore automatically re-signs the app and rewrites `ALTAppGroups` using **1 App ID** (no Mac required).
 3. *(Optional)* Follow **[ios/SETUP_XCODE.md](ios/SETUP_XCODE.md)** to set up the 30-second **Back Tap OCR Shortcut**, configure automated Codemagic → GitHub Release builds, or build locally in Xcode.
 
 ---

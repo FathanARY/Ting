@@ -15,14 +15,14 @@ All Swift source files, `ALTAppGroups` / dynamic App Groups resolution, URL sche
      - **Variable value:** your token (check **Secure**)
      - **Group:** `github_release`
 3. Click **Start new build** → select branch `main` (or tag `v*`) & workflow **`Ting! iOS SideStore IPA`**.
-   - Codemagic builds `Ting-iOS-SideStore.ipa`, automatically uploads it to the matching GitHub Release (e.g., `v1.0.0` from `CM_TAG` or `pubspec.yaml`), and updates `SHA256SUMS.txt`.
+   - Codemagic builds `Ting-vX.Y.Z-iOS-SideStore.ipa`, automatically uploads it to the matching GitHub Release (e.g., `v1.0.0` from `CM_TAG` or `pubspec.yaml`), and updates `SHA256SUMS.txt`.
    - Future `v*` git tags also trigger Codemagic automatically!
-4. Download **`Ting-iOS-SideStore.ipa`** from [GitHub Releases](https://github.com/FathanARY/TingApp/releases/latest) (or Codemagic **Artifacts**) on your iPhone → open **SideStore** → tap **`+`** → install.
+4. Download **`Ting-vX.Y.Z-iOS-SideStore.ipa`** from [GitHub Releases](https://github.com/FathanARY/TingApp/releases/latest) (or Codemagic **Artifacts**) on your iPhone → open **SideStore** → tap **`+`** → install.
 
 ### 1B. Build via GitHub Actions
 1. Push this repository to GitHub (`git push origin main`).
 2. Open your GitHub repo → **Actions** tab → select **Build iOS SideStore IPA** → click **Run workflow**.
-3. Once complete, download the **`Ting-iOS-SideStore`** artifact ZIP and extract **`Ting-iOS-SideStore.ipa`** on your iPhone (Files app) → open **SideStore** → tap **`+`** → install.
+3. Once complete, download the **`Ting-iOS-SideStore-v*`** artifact ZIP and extract **`Ting-vX.Y.Z-iOS-SideStore.ipa`** on your iPhone (Files app) → open **SideStore** → tap **`+`** → install.
 
 ### Optional Back Tap Shortcut (30 seconds on iPhone)
 - Open **Ting! → Settings → Shortcuts & Back Tap** (or Apple **Shortcuts** app → **Ting! — Log Screenshot**).
