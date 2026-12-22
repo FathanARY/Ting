@@ -7,6 +7,18 @@ on:
         description: 'Optional iCloud Shortcut URL for 1-tap Back Tap setup (leave blank for default)'
         required: false
         default: ''
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'Optional Git tag to check out and publish (e.g. v1.0.1)'
+        required: false
+        default: ''
+        type: string
+      ios_shortcut_url:
+        description: 'Optional iCloud Shortcut URL for 1-tap Back Tap setup'
+        required: false
+        default: ''
+        type: string
   push:
     tags:
       - 'v*'
@@ -23,6 +35,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -54,8 +68,12 @@ jobs:
           flutter build ios --release --no-codesign $DART_DEFINES
 
       - name: Resolve release version label
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          if [ -n "${INPUT_RELEASE_TAG}" ]; then
+            VERSION="${INPUT_RELEASE_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME}"
           else
             PUBSPEC_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | cut -d'+' -f1)
@@ -83,11 +101,12 @@ jobs:
           if-no-files-found: error
 
       - name: Attach IPA to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${INPUT_RELEASE_TAG:-${GITHUB_REF_NAME}}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "build/${IPA_NAME}" --clobber
           else

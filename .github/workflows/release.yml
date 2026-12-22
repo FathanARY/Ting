@@ -1,0 +1,125 @@
+name: Release (Auto-Bump Version)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump mode (auto inspects Conventional Commits since last tag)'
+        type: choice
+        default: auto
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+      build_ios_on_github:
+        description: 'Also build iOS IPA on GitHub macOS runner (Codemagic auto-builds on tag push by default)'
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Preview computed next version without committing, tagging, or building'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  bump-and-tag:
+    name: Compute & Tag Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      previous_version: ${{ steps.bump.outputs.previous_version }}
+      previous_build: ${{ steps.bump.outputs.previous_build }}
+      previous_tag: ${{ steps.bump.outputs.previous_tag }}
+      bump_kind: ${{ steps.bump.outputs.bump_kind }}
+      new_version: ${{ steps.bump.outputs.new_version }}
+      new_build: ${{ steps.bump.outputs.new_build }}
+      new_tag: ${{ steps.bump.outputs.new_tag }}
+
+    steps:
+      - name: Verify dispatched on a branch
+        run: |
+          if [ "${GITHUB_REF_TYPE}" != "branch" ]; then
+            echo "error: Run this workflow from a branch (e.g. main), not a tag." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository (full history & tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute and apply version bump
+        id: bump
+        run: |
+          ARGS="--bump ${{ inputs.bump }}"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          python3 .github/scripts/bump_version.py $ARGS
+
+      - name: Commit bumped pubspec.yaml, push tag, and create GitHub Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_VERSION: ${{ steps.bump.outputs.new_version }}
+          NEW_BUILD: ${{ steps.bump.outputs.new_build }}
+          NEW_TAG: ${{ steps.bump.outputs.new_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add pubspec.yaml
+          git commit -m "chore(app): bump version to v${NEW_VERSION}+${NEW_BUILD}"
+          git tag -a "${NEW_TAG}" -m "Ting! ${NEW_TAG}"
+
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git push origin "${NEW_TAG}"
+
+          if ! gh release view "${NEW_TAG}" >/dev/null 2>&1; then
+            gh release create "${NEW_TAG}" \
+              --title "Ting! ${NEW_TAG}" \
+              --generate-notes
+          fi
+
+      - name: Write release summary
+        run: |
+          {
+            if [ "${{ inputs.dry_run }}" = "true" ]; then
+              echo "### Ting! Release Preview (Dry Run)"
+            else
+              echo "### Ting! Release \`${{ steps.bump.outputs.new_tag }}\` Tagged"
+            fi
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| **Previous Version** | \`${{ steps.bump.outputs.previous_version }}+${{ steps.bump.outputs.previous_build }}\` (\`${{ steps.bump.outputs.previous_tag || 'none' }}\`) |"
+            echo "| **Bump Mode** | \`${{ inputs.bump }}\` -> **\`${{ steps.bump.outputs.bump_kind }}\`** |"
+            echo "| **Next Version** | \`${{ steps.bump.outputs.new_version }}+${{ steps.bump.outputs.new_build }}\` (\`${{ steps.bump.outputs.new_tag }}\`) |"
+            echo "| **Commits Since Last Tag** | \`${{ steps.bump.outputs.commit_count }}\` |"
+            if [ "${{ inputs.dry_run }}" != "true" ]; then
+              echo ""
+              echo "- GitHub Release **Ting! ${{ steps.bump.outputs.new_tag }}** created."
+              echo "- Android APK build started automatically in the \`build-android\` job."
+              echo "- Codemagic iOS SideStore IPA build triggered automatically by tag push \`${{ steps.bump.outputs.new_tag }}\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-android:
+    name: Build & Publish Android APKs
+    needs: bump-and-tag
+    if: ${{ !inputs.dry_run && needs.bump-and-tag.outputs.new_tag != '' }}
+    uses: ./.github/workflows/android-release-apk.yml
+    with:
+      release_tag: ${{ needs.bump-and-tag.outputs.new_tag }}
+    secrets: inherit
+
+  build-ios:
+    name: Build & Publish iOS SideStore IPA (GitHub Actions)
+    needs: bump-and-tag
+    if: ${{ !inputs.dry_run && inputs.build_ios_on_github && needs.bump-and-tag.outputs.new_tag != '' }}
+    uses: ./.github/workflows/ios-sideload-ipa.yml
+    with:
+      release_tag: ${{ needs.bump-and-tag.outputs.new_tag }}
+    secrets: inherit
