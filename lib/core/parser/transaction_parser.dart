@@ -18,6 +18,8 @@ class TransactionParser {
 
   static const String selfTransferIgnoredReason =
       'Self-transfer between own accounts';
+  static const String rdnWithdrawalIgnoredReason =
+      'RDN fund withdrawal (internal transfer)';
   static const String defaultIncomingMerchant = 'Incoming Transfer';
 
   static final RegExp _otpRegex = RegExp(
@@ -109,6 +111,49 @@ class TransactionParser {
     r'cek\s+sekarang|upgrade\s+ke)\b',
     caseSensitive: false,
   );
+
+  /// Matches Indonesian and English RDN (Rekening Dana Nasabah / Kantong RDN)
+  /// withdrawals, disbursements, and transfers originating from an RDN account.
+  ///
+  /// Intentionally excludes incoming RDN credits (e.g., dividends or RDN
+  /// interest like `uang masuk ke Kantong RDN`) and regular ATM cash
+  /// withdrawals (`tarik tunai`).
+  static final RegExp _rdnWithdrawalRegex = RegExp(
+    r'(?<!\bbisa\s)(?<!\bdapat\s)'
+    r'\b(?:penarikan|pencairan|tarik|menarik|ditarik)\b'
+    r'(?:[^\n.!?]|\.(?=\d)|(?<=\bpt)\.|(?<=\bcv)\.|(?<=\btbk)\.){0,140}?'
+    r'\b(?:(?:kantong|rekening|akun|saldo)\s+)?'
+    r'(?:rdn|rdi|rekening\s+dana\s+(?:nasabah|investor))\b|'
+    r'\b(?:(?:kantong|rekening)\s+)?(?:rdn|rdi|rekening\s+dana\s+(?:nasabah|investor))'
+    r'(?:\s+(?:pocket|fund|funds|account|balance|bca|mandiri|bri|bni|jago|permata|danamon|cimb|seabank))?'
+    r'\s*[-–—:/]?\s*(?:penarikan|pencairan|tarik\s+dana|withdraw(?:al)?)\b|'
+    r'(?<!\bcan\s)(?<!\bmay\s)'
+    r'\bwithdraw(?:al|ing|n)?\b'
+    r'(?:[^\n.!?]|\.(?=\d)|(?<=\bpt)\.|(?<=\bcv)\.|(?<=\btbk)\.){0,100}?'
+    r'\b(?:(?:kantong|rekening|akun)\s+)?'
+    r'(?:rdn|rdi|rekening\s+dana\s+(?:nasabah|investor))\b|'
+    r'(?<!\bbisa\s)(?<!\bdapat\s)'
+    r'\b(?:transfer(?:\s+(?:masuk|keluar|berhasil|sebesar))?|'
+    r'trsf(?:\s+e-banking)?|trf|bi-?fast|pemindahbukuan|'
+    r'uang\s+masuk|dana\s+masuk|diterima|menerima(?:\s+(?:transfer|dana|uang))?|'
+    r'pindah(?:\s+dana)?|pemindahan(?:\s+dana)?|'
+    r'mutasi(?:\s+(?:kredit|debit|debet))?)\b'
+    r'(?:[^\n.!?]|\.(?=\d)|(?<=\bpt)\.|(?<=\bcv)\.|(?<=\btbk)\.){0,80}?'
+    r'\bdari\s+(?:(?:kantong|rekening|akun|saldo)\s+)?'
+    r'(?:rdn|rdi|rekening\s+dana\s+(?:nasabah|investor))\b|'
+    r'(?:^|\n)\s*(?:dari|sumber\s+dana|rekening\s+asal|pengirim|from)'
+    r'(?:\s*[:\-]\s*(?:\r?\n\s*)?|\s*\r?\n\s*)'
+    r'(?:(?:kantong|rekening|akun)\s+)?'
+    r'(?:rdn|rdi|rekening\s+dana\s+(?:nasabah|investor))\b',
+    caseSensitive: false,
+  );
+
+  /// Returns true when [text] describes a withdrawal or internal transfer out
+  /// of an Indonesian RDN (Rekening Dana Nasabah / Kantong RDN) account.
+  static bool isRdnWithdrawal(String text) {
+    if (text.trim().isEmpty) return false;
+    return _rdnWithdrawalRegex.hasMatch(text);
+  }
 
   /// Confirmed transaction verbs/markers required for Email and Notification
   /// channels so news/editorial mentions of `Rp ...` are ignored cleanly.
@@ -340,6 +385,11 @@ class TransactionParser {
     // 2. Promo / marketing filter (unless explicitly confirmed transaction).
     if (_promoRegex.hasMatch(text) && !hasStrongPaidConfirmation) {
       return const ParseIgnored('Promotional message');
+    }
+
+    // 2a. Internal RDN (Rekening Dana Nasabah) fund withdrawals / transfers out.
+    if (isRdnWithdrawal(text)) {
+      return const ParseIgnored(rdnWithdrawalIgnoredReason);
     }
 
     // 2b. User-defined custom parser rules (highest priority first).

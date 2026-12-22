@@ -695,4 +695,166 @@ Nominal Rp 500.000
       );
     });
   });
+
+  group('RDN Fund Withdrawal Filtering', () {
+    test('ignores Bank Jago Kantong RDN auto-withdrawal email for sekuritas', () {
+      const jagoRdnEmail = '''
+penarikan Penarikan dana dari Kantong RDN berhasil
+Halo RAKA PRATAMA PUTRA WIJAYA,
+Penarikan dana otomatis untuk pembelian saham di PT. Stockbit Sekuritas Digital dari Kantong RDN berhasil dilakukan dengan rincian berikut:
+Ringkasan transaksi
+Dari:
+100012345678
+Ke:
+PT. Stockbit Sekuritas Digital
+Jumlah:
+Rp72.620
+Tanggal Transaksi:
+18 December 2026 00:08 WIB
+Kamu bisa melihat riwayat transaksi di Rincian Kantong RDN melalui aplikasi Jago.
+Gak perlu nunggu lama, karena penarikan uangnya instan dari Kantong RDN.
+Dari nabung, transaksi, hingga investasi, lakukan dengan caramu sendiri.
+Enaknya pakai Jago, Atur Uang #SesuaiMaumu
+Butuh bantuan?
+Silakan Tanya Jago di 1500 746 atau melalui tanya@jago.com .
+PT Bank Jago Tbk berizin dan diawasi oleh Otoritas Jasa Keuangan (OJK), serta merupakan peserta penjaminan LPS.
+''';
+
+      // Must be ignored both with empty OwnerProfile and configured OwnerProfile.
+      final withoutOwner = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText: jagoRdnEmail,
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      );
+      expect(withoutOwner, isA<ParseIgnored>());
+      expect(
+        (withoutOwner as ParseIgnored).reason,
+        TransactionParser.rdnWithdrawalIgnoredReason,
+      );
+
+      const owner = OwnerProfile(primaryName: 'Raka Pratama Putra Wijaya');
+      final withOwner = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText: jagoRdnEmail,
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+        ownerProfile: owner,
+      );
+      expect(withOwner, isA<ParseIgnored>());
+      expect(
+        (withOwner as ParseIgnored).reason,
+        TransactionParser.rdnWithdrawalIgnoredReason,
+      );
+    });
+
+    test('ignores RDN withdrawals and transfers from RDN across banks and channels', () {
+      final rdnWithdrawals = [
+        'Jago: Penarikan dana dari Kantong RDN sebesar Rp 500.000 berhasil.',
+        'Jago: Uang masuk Rp 1.000.000 ke Kantong Utama dari Kantong RDN.',
+        'Jago: Kamu menarik dana Rp 250.000 dari Kantong RDN.',
+        'BCA: Penarikan dana RDN sebesar Rp 2.000.000 berhasil.',
+        'BCA: Transfer masuk Rp 2.000.000 dari RDN BCA berhasil.',
+        'Mandiri: Penarikan dana dari Rekening Dana Nasabah sebesar Rp 1.500.000 berhasil.',
+        'Stockbit: Pencairan dana RDN sebesar Rp 500.000 berhasil.',
+        'Ajaib: Tarik dana RDN Rp 750.000 berhasil.',
+        'Bibit: Penarikan saldo RDN sebesar Rp 1.000.000 ke BCA berhasil.',
+        'RDN withdrawal of IDR 500,000 successful.',
+        'Withdrawal from RDN account Rp 500.000 completed.',
+        'Transfer Berhasil\nDari:\nKantong RDN\nKe:\nKantong Utama\nJumlah:\nRp 500.000',
+      ];
+
+      for (final msg in rdnWithdrawals) {
+        final outcome = parser.parse(
+          RawInput(
+            sourceApp: 'Bank Jago',
+            rawText: msg,
+            timestamp: ts,
+            captureMethod: CaptureMethod.email,
+          ),
+        );
+        expect(
+          outcome,
+          isA<ParseIgnored>(),
+          reason: 'RDN withdrawal must be ignored: $msg',
+        );
+        expect(
+          (outcome as ParseIgnored).reason,
+          TransactionParser.rdnWithdrawalIgnoredReason,
+          reason: 'Expected RDN withdrawal ignore reason for: $msg',
+        );
+      }
+    });
+
+    test('preserves RDN dividends/interest, ATM cash withdrawals, and non-RDN Kantong payments', () {
+      final dividend = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText:
+              'Jago: Uang masuk Rp 25.000 ke Kantong RDN dari PT Kustodian Sentral Efek Indonesia.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      );
+      expect(dividend, isA<ParseSuccess>());
+      expect((dividend as ParseSuccess).transaction.type, TransactionType.income);
+      expect(dividend.transaction.amount, 25000);
+
+      final dividendWithFooter = parser.parse(
+        RawInput(
+          sourceApp: 'Bank Jago',
+          rawText:
+              'Jago: Uang masuk Rp 50.000 ke Kantong RDN dari PT KSEI. Kamu bisa tarik dana dari Kantong RDN kapan saja.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      );
+      expect(dividendWithFooter, isA<ParseSuccess>());
+      expect(
+        (dividendWithFooter as ParseSuccess).transaction.type,
+        TransactionType.income,
+      );
+      expect(dividendWithFooter.transaction.amount, 50000);
+
+      final atmCash = parser.parse(
+        RawInput(
+          sourceApp: 'BCA',
+          rawText: 'BCA: Tarik tunai sebesar Rp 500.000 berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      );
+      expect(atmCash, isA<ParseSuccess>());
+      expect((atmCash as ParseSuccess).transaction.type, TransactionType.expense);
+      expect(atmCash.transaction.amount, 500000);
+
+      final atmWithPromoSentence = parser.parse(
+        RawInput(
+          sourceApp: 'Mandiri',
+          rawText:
+              'Mandiri: Penarikan tunai ATM Rp 300.000 berhasil. Buka Kantong RDN sekarang!',
+          timestamp: ts,
+          captureMethod: CaptureMethod.email,
+        ),
+      );
+      expect(atmWithPromoSentence, isA<ParseSuccess>());
+      expect((atmWithPromoSentence as ParseSuccess).transaction.amount, 300000);
+
+      final wordBoundarySafe = parser.parse(
+        RawInput(
+          sourceApp: 'BCA',
+          rawText:
+              'BCA: Pembayaran QRIS sebesar Rp 45.000 di JORDAN BAKERY berhasil.',
+          timestamp: ts,
+          captureMethod: CaptureMethod.androidNotif,
+        ),
+      );
+      expect(wordBoundarySafe, isA<ParseSuccess>());
+      expect((wordBoundarySafe as ParseSuccess).transaction.amount, 45000);
+    });
+  });
 }

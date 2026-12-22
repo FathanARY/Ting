@@ -5,6 +5,7 @@ import 'package:ting/core/database/ting_database.dart';
 import 'package:ting/core/models/domain_enums.dart';
 import 'package:ting/core/models/raw_input.dart';
 import 'package:ting/core/parser/owner_name_matcher.dart';
+import 'package:ting/core/parser/transaction_parser.dart';
 import 'package:ting/core/services/ingestion_pipeline.dart';
 import 'package:ting/core/services/sample_data_service.dart';
 
@@ -266,5 +267,43 @@ Enaknya pakai Jago, Atur Uang #SesuaiMaumu
     // Only the 1 genuine income transaction was created.
     final allTxs = await db.getAllTransactions();
     expect(allTxs, hasLength(1));
+  });
+
+  test('ignores Bank Jago Kantong RDN withdrawal email in pipeline and audits raw_logs', () async {
+    const rdnEmail = '''
+penarikan Penarikan dana dari Kantong RDN berhasil
+Halo RAKA PRATAMA PUTRA WIJAYA,
+Penarikan dana otomatis untuk pembelian saham di PT. Stockbit Sekuritas Digital dari Kantong RDN berhasil dilakukan dengan rincian berikut:
+Ringkasan transaksi
+Dari:
+100012345678
+Ke:
+PT. Stockbit Sekuritas Digital
+Jumlah:
+Rp72.620
+Tanggal Transaksi:
+18 December 2026 00:08 WIB
+Kamu bisa melihat riwayat transaksi di Rincian Kantong RDN melalui aplikasi Jago.
+Gak perlu nunggu lama, karena penarikan uangnya instan dari Kantong RDN.
+''';
+
+    final res = await pipeline.ingest(
+      RawInput(
+        sourceApp: 'Bank Jago',
+        rawText: rdnEmail,
+        timestamp: DateTime(2026, 12, 18, 0, 8),
+        captureMethod: CaptureMethod.email,
+      ),
+    );
+
+    expect(res.status, RawLogStatus.ignored);
+    expect(res.errorReason, TransactionParser.rdnWithdrawalIgnoredReason);
+    expect(res.transactionId, isNull);
+    expect(await db.getAllTransactions(), isEmpty);
+
+    final logs = await db.getAllRawLogs();
+    expect(logs, hasLength(1));
+    expect(logs.first.status, RawLogStatus.ignored.dbValue);
+    expect(logs.first.errorReason, TransactionParser.rdnWithdrawalIgnoredReason);
   });
 }
