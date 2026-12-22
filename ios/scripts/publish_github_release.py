@@ -217,7 +217,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     ipa_path = Path(argv[1]).resolve()
-    asset_name = argv[2] if len(argv) >= 3 else ipa_path.name
+    raw_asset_name = argv[2] if len(argv) >= 3 else "Ting-{version}-iOS-SideStore.ipa"
 
     if not ipa_path.is_file():
         print(f"error: asset file not found: {ipa_path}", file=sys.stderr)
@@ -235,6 +235,7 @@ def main(argv: list[str]) -> int:
     repo = os.environ.get("GITHUB_REPO", "FathanARY/TingApp").strip() or "FathanARY/TingApp"
     repo_root = Path(__file__).resolve().parents[2]
     tag = resolve_tag(repo_root / "pubspec.yaml")
+    asset_name = raw_asset_name.replace("{version}", tag)
     ipa_sha256 = sha256_file(ipa_path)
 
     print(f"Publishing '{asset_name}' to https://github.com/{repo}/releases/tag/{tag}")

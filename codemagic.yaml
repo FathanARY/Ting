@@ -38,17 +38,25 @@ workflows:
           else
             flutter build ios --release --no-codesign
           fi
-      - name: Package Ting-iOS-SideStore.ipa
+      - name: Package versioned SideStore IPA
         script: |
           test -d build/ios/iphoneos/Runner.app/LatinOCRResources.bundle || { echo "Missing ML Kit LatinOCRResources.bundle in Runner.app"; exit 1; }
-          rm -rf build/ipa build/Ting-iOS-SideStore.ipa
+          if [ -n "${CM_TAG:-}" ]; then
+            VERSION="$CM_TAG"
+          else
+            PUBSPEC_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | cut -d'+' -f1)
+            VERSION="v${PUBSPEC_VER:-1.0.0}"
+          fi
+          IPA_NAME="Ting-${VERSION}-iOS-SideStore.ipa"
+          rm -rf build/ipa build/Ting-*-iOS-SideStore.ipa
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
           rm -rf build/ipa/Payload/Runner.app/_CodeSignature
-          (cd build/ipa && zip -r -y ../Ting-iOS-SideStore.ipa Payload)
-          ls -lh build/Ting-iOS-SideStore.ipa
-      - name: Publish Ting-iOS-SideStore.ipa to GitHub Release
+          (cd build/ipa && zip -r -y "../${IPA_NAME}" Payload)
+          ls -lh "build/${IPA_NAME}"
+      - name: Publish SideStore IPA to GitHub Release
         script: |
-          python3 ios/scripts/publish_github_release.py build/Ting-iOS-SideStore.ipa Ting-iOS-SideStore.ipa
+          IPA_PATH=$(ls build/Ting-*-iOS-SideStore.ipa | head -n 1)
+          python3 ios/scripts/publish_github_release.py "$IPA_PATH" "Ting-{version}-iOS-SideStore.ipa"
     artifacts:
-      - build/Ting-iOS-SideStore.ipa
+      - build/Ting-*-iOS-SideStore.ipa

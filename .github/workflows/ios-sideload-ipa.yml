@@ -53,21 +53,32 @@ jobs:
           fi
           flutter build ios --release --no-codesign $DART_DEFINES
 
-      - name: Package Ting-iOS-SideStore.ipa
+      - name: Resolve release version label
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            PUBSPEC_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | cut -d'+' -f1)
+            VERSION="v${PUBSPEC_VER:-1.0.0}"
+          fi
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "IPA_NAME=Ting-${VERSION}-iOS-SideStore.ipa" >> "$GITHUB_ENV"
+
+      - name: Package versioned SideStore IPA
         run: |
           test -d build/ios/iphoneos/Runner.app/LatinOCRResources.bundle || { echo "Missing ML Kit LatinOCRResources.bundle in Runner.app"; exit 1; }
-          rm -rf build/ipa build/Ting-iOS-SideStore.ipa
+          rm -rf build/ipa build/Ting-*-iOS-SideStore.ipa
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
           rm -rf build/ipa/Payload/Runner.app/_CodeSignature
-          (cd build/ipa && zip -r -y ../Ting-iOS-SideStore.ipa Payload)
-          ls -lh build/Ting-iOS-SideStore.ipa
+          (cd build/ipa && zip -r -y "../${IPA_NAME}" Payload)
+          ls -lh "build/${IPA_NAME}"
 
       - name: Upload SideStore IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Ting-iOS-SideStore
-          path: build/Ting-iOS-SideStore.ipa
+          name: Ting-iOS-SideStore-${{ env.RELEASE_VERSION }}
+          path: build/${{ env.IPA_NAME }}
           retention-days: 30
           if-no-files-found: error
 
@@ -78,9 +89,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/Ting-iOS-SideStore.ipa --clobber
+            gh release upload "$TAG" "build/${IPA_NAME}" --clobber
           else
-            gh release create "$TAG" build/Ting-iOS-SideStore.ipa \
+            gh release create "$TAG" "build/${IPA_NAME}" \
               --title "Ting! ${TAG}" \
               --generate-notes
           fi
@@ -88,9 +99,9 @@ jobs:
       - name: Write SideStore install summary
         run: |
           {
-            echo "### Ting! — Ting-iOS-SideStore.ipa Ready"
+            echo "### Ting! — ${IPA_NAME} Ready"
             echo ""
-            echo "1. Download the **Ting-iOS-SideStore** artifact from this run and unzip \`Ting-iOS-SideStore.ipa\` in the iPhone **Files** app."
-            echo "2. Open **SideStore** on your iPhone → tap **+** → select \`Ting-iOS-SideStore.ipa\`."
+            echo "1. Download the **Ting-iOS-SideStore-${RELEASE_VERSION}** artifact from this run and unzip \`${IPA_NAME}\` in the iPhone **Files** app."
+            echo "2. Open **SideStore** on your iPhone → tap **+** → select \`${IPA_NAME}\`."
             echo "3. SideStore will re-sign the app and rewrite \`ALTAppGroups\` automatically (uses **1 App ID**)."
           } >> "$GITHUB_STEP_SUMMARY"
