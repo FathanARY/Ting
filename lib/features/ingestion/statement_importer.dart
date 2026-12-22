@@ -16,6 +16,7 @@ import '../../core/parser/deduplicator.dart';
 import '../../core/parser/owner_name_matcher.dart';
 import '../../core/parser/statement_parser.dart';
 import '../../core/parser/subscription_matcher.dart';
+import '../../core/parser/transaction_parser.dart';
 import 'share_ocr_ingestor.dart';
 
 /// Descriptor returned by the native OS file picker for bank statements.
@@ -481,9 +482,17 @@ class StatementImporter {
         }
       }
 
-      final isSelfTransfer = ownerProfile.isConfigured &&
-          (ownerMatcher.containsOwnerInStatement(draft.merchant, ownerProfile) ||
-              ownerMatcher.containsOwnerInStatement(draft.rawLine, ownerProfile));
+      final isSelfTransfer = (ownerProfile.isConfigured &&
+              (ownerMatcher.containsOwnerInStatement(
+                    draft.merchant,
+                    ownerProfile,
+                  ) ||
+                  ownerMatcher.containsOwnerInStatement(
+                    draft.rawLine,
+                    ownerProfile,
+                  ))) ||
+          TransactionParser.isRdnWithdrawal(draft.merchant) ||
+          TransactionParser.isRdnWithdrawal(draft.rawLine);
 
       candidates.add(
         StatementImportCandidate(

@@ -272,5 +272,43 @@ Tanggal,Keterangan,Jumlah
         DefaultCategoryIds.income,
       );
     });
+
+    test('flags RDN withdrawal statement rows as unchecked Self-transfer even without owner name', () async {
+      final db = TingDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final tmpDir = await Directory.systemTemp.createTemp('ting_stmt_rdn_');
+      addTearDown(() => tmpDir.delete(recursive: true));
+      final csvFile = File('${tmpDir.path}/jago_rdn.csv');
+      await csvFile.writeAsString('''
+Periode,DESEMBER 2026
+Tanggal,Keterangan,Jumlah
+18/12,Penarikan dana dari Kantong RDN,"72,620.00 DB"
+18/12,TRSF E-BANKING CR DARI RDN BCA,"1,000,000.00 CR"
+19/12,QRIS FORE COFFEE,"38,000.00 DB"
+''');
+
+      final importer = StatementImporter(
+        database: db,
+        platform: _FakeStatementPlatform(),
+        ocrRecognizer: _FakeOcr(const {}),
+      );
+
+      final loaded = await importer.loadFile(
+        PickedStatementFile(
+          path: csvFile.path,
+          fileName: 'jago_rdn.csv',
+          extension: 'csv',
+        ),
+      );
+
+      expect(loaded.candidates, hasLength(3));
+      expect(loaded.candidates[0].isSelfTransfer, isTrue);
+      expect(loaded.candidates[0].selected, isFalse);
+      expect(loaded.candidates[1].isSelfTransfer, isTrue);
+      expect(loaded.candidates[1].selected, isFalse);
+      expect(loaded.candidates[2].isSelfTransfer, isFalse);
+      expect(loaded.candidates[2].selected, isTrue);
+    });
   });
 }
