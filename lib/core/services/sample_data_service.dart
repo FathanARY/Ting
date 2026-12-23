@@ -28,6 +28,8 @@ class SampleDataService {
   Future<void> loadSampleData() async {
     final now = DateTime.now();
     await _db.setConfig(AppConfigKeys.monthlyBudgetIdr, '6000000');
+    await _db.setConfig(AppConfigKeys.monthlyBudgetAmount, '6000000');
+    await _db.setConfig(AppConfigKeys.monthlyBudgetCurrency, 'IDR');
 
     final today1420 = DateTime(now.year, now.month, now.day, 14, 20);
     final today1105 = DateTime(now.year, now.month, now.day, 11, 5);

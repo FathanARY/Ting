@@ -2,14 +2,19 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Row model passed to [XlsxExporter] for clean spreadsheet output.
+import '../models/currency.dart';
+import '../utils/money_formatter.dart';
+
+/// Row model passed to [XlsxExporter] for clean multi-currency spreadsheet output.
 class XlsxTransactionRow {
   const XlsxTransactionRow({
     required this.dateLabel,
     required this.timeLabel,
     required this.typeLabel,
     required this.merchant,
-    required this.amountIdr,
+    required this.amountMinor,
+    required this.currency,
+    required this.amountBaseMinor,
     required this.isExpense,
     required this.categoryName,
     required this.sourceApp,
@@ -21,7 +26,13 @@ class XlsxTransactionRow {
   final String timeLabel;
   final String typeLabel;
   final String merchant;
-  final int amountIdr;
+
+  /// Original transaction amount in integer minor units of [currency].
+  final int amountMinor;
+  final String currency;
+
+  /// Effective amount converted into the export workbook's Base Currency (minor units).
+  final int amountBaseMinor;
   final bool isExpense;
   final String categoryName;
   final String sourceApp;
@@ -31,27 +42,33 @@ class XlsxTransactionRow {
 
 /// Pure-Dart spec-compliant Excel (`.xlsx` / OOXML) workbook writer with zero
 /// third-party package dependencies. Produces two clean sheets:
-///   1. `Transactions` — styled bold header, frozen top row, integer IDR numbers.
-///   2. `Summary` — period label, totals, net cashflow, monthly fixed bills.
+///   1. `Transactions` — styled bold header, frozen top row, `Amount`, `Currency`,
+///      and `Amount (<BASE>)` columns.
+///   2. `Summary` — period label, base currency, totals, net cashflow, monthly fixed bills.
 class XlsxExporter {
   const XlsxExporter._();
 
   static Uint8List buildTransactionsWorkbook({
     required List<XlsxTransactionRow> rows,
     required String periodLabel,
-    required int totalExpenseIdr,
-    required int totalIncomeIdr,
-    required int monthlySubscriptionsIdr,
+    required int totalExpenseBaseMinor,
+    required int totalIncomeBaseMinor,
+    required int monthlySubscriptionsBaseMinor,
     required String exportedAtLabel,
+    String baseCurrency = CurrencyRegistry.defaultCode,
   }) {
-    final txSheetXml = _buildTransactionsSheetXml(rows);
+    final normBase = CurrencyRegistry.normalizeCode(baseCurrency);
+    final baseSpec = CurrencyRegistry.of(normBase);
+
+    final txSheetXml = _buildTransactionsSheetXml(rows, baseSpec);
     final summarySheetXml = _buildSummarySheetXml(
       periodLabel: periodLabel,
+      baseSpec: baseSpec,
       transactionCount: rows.length,
-      totalExpenseIdr: totalExpenseIdr,
-      totalIncomeIdr: totalIncomeIdr,
-      netCashflowIdr: totalIncomeIdr - totalExpenseIdr,
-      monthlySubscriptionsIdr: monthlySubscriptionsIdr,
+      totalExpenseBaseMinor: totalExpenseBaseMinor,
+      totalIncomeBaseMinor: totalIncomeBaseMinor,
+      netCashflowBaseMinor: totalIncomeBaseMinor - totalExpenseBaseMinor,
+      monthlySubscriptionsBaseMinor: monthlySubscriptionsBaseMinor,
       exportedAtLabel: exportedAtLabel,
     );
 
@@ -60,13 +77,16 @@ class XlsxExporter {
       ..addUtf8('_rels/.rels', _rootRelsXml)
       ..addUtf8('xl/workbook.xml', _workbookXml)
       ..addUtf8('xl/_rels/workbook.xml.rels', _workbookRelsXml)
-      ..addUtf8('xl/styles.xml', _stylesXml)
+      ..addUtf8('xl/styles.xml', _buildStylesXml(baseSpec))
       ..addUtf8('xl/worksheets/sheet1.xml', txSheetXml)
       ..addUtf8('xl/worksheets/sheet2.xml', summarySheetXml);
     return zip.build();
   }
 
-  static String _buildTransactionsSheetXml(List<XlsxTransactionRow> rows) {
+  static String _buildTransactionsSheetXml(
+    List<XlsxTransactionRow> rows,
+    CurrencySpec baseSpec,
+  ) {
     final b = StringBuffer()
       ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
       ..write(
@@ -83,21 +103,25 @@ class XlsxExporter {
         '<col min="2" max="2" width="8" customWidth="1"/>'
         '<col min="3" max="3" width="11" customWidth="1"/>'
         '<col min="4" max="4" width="28" customWidth="1"/>'
-        '<col min="5" max="5" width="18" customWidth="1"/>'
-        '<col min="6" max="6" width="18" customWidth="1"/>'
-        '<col min="7" max="7" width="14" customWidth="1"/>'
-        '<col min="8" max="8" width="16" customWidth="1"/>'
-        '<col min="9" max="9" width="28" customWidth="1"/>'
+        '<col min="5" max="5" width="16" customWidth="1"/>'
+        '<col min="6" max="6" width="11" customWidth="1"/>'
+        '<col min="7" max="7" width="18" customWidth="1"/>'
+        '<col min="8" max="8" width="18" customWidth="1"/>'
+        '<col min="9" max="9" width="14" customWidth="1"/>'
+        '<col min="10" max="10" width="16" customWidth="1"/>'
+        '<col min="11" max="11" width="28" customWidth="1"/>'
         '</cols>',
       )
       ..write('<sheetData>');
 
-    const headers = [
+    final headers = [
       'Date',
       'Time',
       'Type',
       'Merchant',
-      'Amount (IDR)',
+      'Amount',
+      'Currency',
+      'Amount (${baseSpec.code})',
       'Category',
       'Source',
       'Capture',
@@ -112,37 +136,59 @@ class XlsxExporter {
     for (var i = 0; i < rows.length; i++) {
       final rowNum = i + 2;
       final row = rows[i];
-      final signedAmount = row.isExpense ? -row.amountIdr : row.amountIdr;
+      final origSpec = CurrencyRegistry.of(row.currency);
+      final signedOrig = row.isExpense ? -row.amountMinor : row.amountMinor;
+      final signedBase =
+          row.isExpense ? -row.amountBaseMinor : row.amountBaseMinor;
+
       b
         ..write('<row r="$rowNum">')
         ..write(_inlineStringCell(_colRef(0, rowNum), row.dateLabel))
         ..write(_inlineStringCell(_colRef(1, rowNum), row.timeLabel))
         ..write(_inlineStringCell(_colRef(2, rowNum), row.typeLabel))
         ..write(_inlineStringCell(_colRef(3, rowNum), row.merchant))
-        ..write(_numberCell(_colRef(4, rowNum), signedAmount, styleIndex: 2))
-        ..write(_inlineStringCell(_colRef(5, rowNum), row.categoryName))
-        ..write(_inlineStringCell(_colRef(6, rowNum), row.sourceApp))
-        ..write(_inlineStringCell(_colRef(7, rowNum), row.captureLabel))
-        ..write(_inlineStringCell(_colRef(8, rowNum), row.note))
+        ..write(
+          _minorNumericCell(
+            _colRef(4, rowNum),
+            signedOrig,
+            origSpec,
+            styleIndex: origSpec.hasDecimals ? 4 : 3,
+          ),
+        )
+        ..write(_inlineStringCell(_colRef(5, rowNum), origSpec.code))
+        ..write(
+          _minorNumericCell(
+            _colRef(6, rowNum),
+            signedBase,
+            baseSpec,
+            styleIndex: 2,
+          ),
+        )
+        ..write(_inlineStringCell(_colRef(7, rowNum), row.categoryName))
+        ..write(_inlineStringCell(_colRef(8, rowNum), row.sourceApp))
+        ..write(_inlineStringCell(_colRef(9, rowNum), row.captureLabel))
+        ..write(_inlineStringCell(_colRef(10, rowNum), row.note))
         ..write('</row>');
     }
 
     b
       ..write('</sheetData>')
-      ..write('<autoFilter ref="A1:I${rows.length + 1}"/>')
+      ..write('<autoFilter ref="A1:K${rows.length + 1}"/>')
       ..write('</worksheet>');
     return b.toString();
   }
 
   static String _buildSummarySheetXml({
     required String periodLabel,
+    required CurrencySpec baseSpec,
     required int transactionCount,
-    required int totalExpenseIdr,
-    required int totalIncomeIdr,
-    required int netCashflowIdr,
-    required int monthlySubscriptionsIdr,
+    required int totalExpenseBaseMinor,
+    required int totalIncomeBaseMinor,
+    required int netCashflowBaseMinor,
+    required int monthlySubscriptionsBaseMinor,
     required String exportedAtLabel,
   }) {
+    final code = baseSpec.code;
     final b = StringBuffer()
       ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
       ..write(
@@ -150,7 +196,7 @@ class XlsxExporter {
       )
       ..write(
         '<cols>'
-        '<col min="1" max="1" width="28" customWidth="1"/>'
+        '<col min="1" max="1" width="32" customWidth="1"/>'
         '<col min="2" max="2" width="22" customWidth="1"/>'
         '</cols>',
       )
@@ -164,31 +210,82 @@ class XlsxExporter {
       ..write(_inlineStringCell('B2', periodLabel))
       ..write('</row>')
       ..write('<row r="3">')
-      ..write(_inlineStringCell('A3', 'Transactions'))
-      ..write(_numberCell('B3', transactionCount))
+      ..write(_inlineStringCell('A3', 'Base Currency'))
+      ..write(_inlineStringCell('B3', code))
       ..write('</row>')
       ..write('<row r="4">')
-      ..write(_inlineStringCell('A4', 'Total Expense (IDR)'))
-      ..write(_numberCell('B4', totalExpenseIdr, styleIndex: 2))
+      ..write(_inlineStringCell('A4', 'Transactions'))
+      ..write(_intCell('B4', transactionCount))
       ..write('</row>')
       ..write('<row r="5">')
-      ..write(_inlineStringCell('A5', 'Total Income (IDR)'))
-      ..write(_numberCell('B5', totalIncomeIdr, styleIndex: 2))
+      ..write(_inlineStringCell('A5', 'Total Expense ($code)'))
+      ..write(
+        _minorNumericCell('B5', totalExpenseBaseMinor, baseSpec, styleIndex: 2),
+      )
       ..write('</row>')
       ..write('<row r="6">')
-      ..write(_inlineStringCell('A6', 'Net Cashflow (IDR)'))
-      ..write(_numberCell('B6', netCashflowIdr, styleIndex: 2))
+      ..write(_inlineStringCell('A6', 'Total Income ($code)'))
+      ..write(
+        _minorNumericCell('B6', totalIncomeBaseMinor, baseSpec, styleIndex: 2),
+      )
       ..write('</row>')
       ..write('<row r="7">')
-      ..write(_inlineStringCell('A7', 'Monthly Fixed Subscriptions (IDR)'))
-      ..write(_numberCell('B7', monthlySubscriptionsIdr, styleIndex: 2))
+      ..write(_inlineStringCell('A7', 'Net Cashflow ($code)'))
+      ..write(
+        _minorNumericCell('B7', netCashflowBaseMinor, baseSpec, styleIndex: 2),
+      )
       ..write('</row>')
       ..write('<row r="8">')
-      ..write(_inlineStringCell('A8', 'Exported At'))
-      ..write(_inlineStringCell('B8', exportedAtLabel))
+      ..write(_inlineStringCell('A8', 'Monthly Fixed Subscriptions ($code)'))
+      ..write(
+        _minorNumericCell(
+          'B8',
+          monthlySubscriptionsBaseMinor,
+          baseSpec,
+          styleIndex: 2,
+        ),
+      )
+      ..write('</row>')
+      ..write('<row r="9">')
+      ..write(_inlineStringCell('A9', 'Exported At'))
+      ..write(_inlineStringCell('B9', exportedAtLabel))
       ..write('</row>')
       ..write('</sheetData></worksheet>');
     return b.toString();
+  }
+
+  static String _buildStylesXml(CurrencySpec baseSpec) {
+    final sym = xmlEscape(baseSpec.prefixWithSpacing);
+    final baseFmtCode = baseSpec.hasDecimals
+        ? '&quot;$sym&quot;#,##0.00;&quot;-$sym&quot;#,##0.00;&quot;$sym&quot;0.00'
+        : '&quot;$sym&quot;#,##0;&quot;-$sym&quot;#,##0;&quot;$sym&quot;0';
+
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<numFmts count="3">'
+        '<numFmt numFmtId="164" formatCode="$baseFmtCode"/>'
+        '<numFmt numFmtId="165" formatCode="#,##0;-#,##0;0"/>'
+        '<numFmt numFmtId="166" formatCode="#,##0.00;-#,##0.00;0.00"/>'
+        '</numFmts>'
+        '<fonts count="2">'
+        '<font><sz val="11"/><name val="Calibri"/></font>'
+        '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+        '</fonts>'
+        '<fills count="3">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF14171A"/><bgColor indexed="64"/></patternFill></fill>'
+        '</fills>'
+        '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="5">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+        '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        '</cellXfs>'
+        '</styleSheet>';
   }
 
   static String _colRef(int zeroBasedCol, int oneBasedRow) {
@@ -206,13 +303,27 @@ class XlsxExporter {
     return '<c r="$ref"$sAttr t="inlineStr"><is><t>$escaped</t></is></c>';
   }
 
-  static String _numberCell(
+  static String _intCell(
     String ref,
     int value, {
     int styleIndex = 0,
   }) {
     final sAttr = styleIndex > 0 ? ' s="$styleIndex"' : '';
     return '<c r="$ref"$sAttr><v>$value</v></c>';
+  }
+
+  static String _minorNumericCell(
+    String ref,
+    int minorValue,
+    CurrencySpec spec, {
+    int styleIndex = 0,
+  }) {
+    final sAttr = styleIndex > 0 ? ' s="$styleIndex"' : '';
+    if (!spec.hasDecimals) {
+      return '<c r="$ref"$sAttr><v>$minorValue</v></c>';
+    }
+    final major = MoneyFormatter.minorToMajorDouble(minorValue, spec.code);
+    return '<c r="$ref"$sAttr><v>${major.toStringAsFixed(spec.decimalDigits)}</v></c>';
   }
 
   /// Escapes XML special characters and removes invalid XML 1.0 control bytes.
@@ -275,30 +386,6 @@ class XlsxExporter {
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
       '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
       '</Relationships>';
-
-  static const _stylesXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-      '<numFmts count="1">'
-      '<numFmt numFmtId="164" formatCode="&quot;Rp &quot;#,##0;&quot;-Rp &quot;#,##0;&quot;Rp &quot;0"/>'
-      '</numFmts>'
-      '<fonts count="2">'
-      '<font><sz val="11"/><name val="Calibri"/></font>'
-      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
-      '</fonts>'
-      '<fills count="3">'
-      '<fill><patternFill patternType="none"/></fill>'
-      '<fill><patternFill patternType="gray125"/></fill>'
-      '<fill><patternFill patternType="solid"><fgColor rgb="FF14171A"/><bgColor indexed="64"/></patternFill></fill>'
-      '</fills>'
-      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
-      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-      '<cellXfs count="3">'
-      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-      '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
-      '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
-      '</cellXfs>'
-      '</styleSheet>';
 }
 
 class _ZipEntry {

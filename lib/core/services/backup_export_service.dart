@@ -9,8 +9,10 @@ import 'package:intl/intl.dart';
 import '../database/database_provider.dart';
 import '../database/default_seeds.dart';
 import '../database/ting_database.dart';
+import '../models/currency.dart';
 import '../models/domain_enums.dart';
 import '../parser/subscription_matcher.dart';
+import 'fx_rate_service.dart';
 import 'xlsx_exporter.dart';
 
 enum BackupRestoreMode { replace, merge }
@@ -143,19 +145,29 @@ class BackupExportService {
   final TingDatabase _db;
   final BackupFilePlatformHelper fileHelper;
 
-  static const int currentBackupSchemaVersion = 1;
+  static const int currentBackupSchemaVersion = 2;
   static const String xlsxMimeType =
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   static const String backupMimeType = 'application/json';
 
   /// Only non-secret app preferences & allowlists are included in local backups.
   static const Set<String> safeExportableConfigKeys = {
+    AppConfigKeys.baseCurrency,
+    AppConfigKeys.monthlyBudgetAmount,
+    AppConfigKeys.monthlyBudgetCurrency,
     AppConfigKeys.monthlyBudgetIdr,
+    AppConfigKeys.fxRatesJson,
+    AppConfigKeys.fxManualOverridesJson,
+    AppConfigKeys.fxAutoRefreshEnabled,
+    AppConfigKeys.fxLastSyncAt,
     AppConfigKeys.themeMode,
     AppConfigKeys.reminderTime,
+    AppConfigKeys.transactionAlertsEnabled,
     AppConfigKeys.androidPkgWhitelist,
     AppConfigKeys.androidCustomApps,
     AppConfigKeys.emailSenderWhitelist,
+    AppConfigKeys.emailSyncIntervalMinutes,
+    AppConfigKeys.customParserRules,
     AppConfigKeys.ownerName,
     AppConfigKeys.ownerNameAliases,
     AppConfigKeys.ownerNamePrompted,
@@ -167,6 +179,10 @@ class BackupExportService {
     final allTxs = await _db.getAllTransactions();
     final categories = await _db.getAllCategories();
     final subs = await _db.getActiveSubscriptions();
+    final baseCurrency = CurrencyRegistry.normalizeCode(
+      await _db.getConfig(AppConfigKeys.baseCurrency),
+    );
+    final fxRates = await FxRateService(database: _db).loadRateTable();
     final catsById = {for (final c in categories) c.id: c.name};
 
     final filtered = month == null
@@ -189,10 +205,17 @@ class BackupExportService {
         isUtc: true,
       ).toLocal();
       final isExpense = tx.type == TransactionType.expense.dbValue;
+      final baseMinor = fxRates.effectiveAmountIn(
+        amountMinor: tx.amount,
+        currency: tx.currency,
+        targetCurrency: baseCurrency,
+        settledAmount: tx.settledAmount,
+        settledCurrency: tx.settledCurrency,
+      );
       if (isExpense) {
-        totalExpense += tx.amount;
+        totalExpense += baseMinor;
       } else {
-        totalIncome += tx.amount;
+        totalIncome += baseMinor;
       }
       final method = CaptureMethod.fromDb(tx.captureMethod);
       xlsxRows.add(
@@ -201,7 +224,9 @@ class BackupExportService {
           timeLabel: DateFormat('HH:mm').format(local),
           typeLabel: isExpense ? 'Expense' : 'Income',
           merchant: tx.merchant,
-          amountIdr: tx.amount,
+          amountMinor: tx.amount,
+          currency: CurrencyRegistry.normalizeCode(tx.currency),
+          amountBaseMinor: baseMinor,
           isExpense: isExpense,
           categoryName: catsById[tx.categoryId] ?? 'Uncategorized',
           sourceApp: tx.sourceApp,
@@ -211,18 +236,21 @@ class BackupExportService {
       );
     }
 
-    final monthlySubs = SubscriptionMatcher.totalMonthlyFixedCost(
+    final monthlySubs = SubscriptionMatcher.totalMonthlyFixedCostInCurrency(
       subs.map(
         (s) => SubscriptionSpec(
           id: s.id,
           name: s.name,
           amount: s.amount,
+          currency: s.currency,
           billingCycle: BillingCycle.fromDb(s.billingCycle),
           nextBillingDateMs: s.nextBillingDate,
           reminderDaysBefore: s.reminderDaysBefore,
           isActive: s.isActive,
         ),
       ),
+      targetCurrency: baseCurrency,
+      fxRates: fxRates,
     );
 
     final now = DateTime.now();
@@ -236,10 +264,11 @@ class BackupExportService {
     final bytes = XlsxExporter.buildTransactionsWorkbook(
       rows: xlsxRows,
       periodLabel: periodLabel,
-      totalExpenseIdr: totalExpense,
-      totalIncomeIdr: totalIncome,
-      monthlySubscriptionsIdr: monthlySubs,
+      totalExpenseBaseMinor: totalExpense,
+      totalIncomeBaseMinor: totalIncome,
+      monthlySubscriptionsBaseMinor: monthlySubs,
       exportedAtLabel: DateFormat('yyyy-MM-dd HH:mm').format(now),
+      baseCurrency: baseCurrency,
     );
 
     return (
@@ -298,6 +327,7 @@ class BackupExportService {
               'id': s.id,
               'name': s.name,
               'amount': s.amount,
+              'currency': s.currency,
               'billingCycle': s.billingCycle,
               'nextBillingDate': s.nextBillingDate,
               'reminderDaysBefore': s.reminderDaysBefore,
@@ -315,6 +345,9 @@ class BackupExportService {
             (t) => {
               'id': t.id,
               'amount': t.amount,
+              'currency': t.currency,
+              'settledAmount': t.settledAmount,
+              'settledCurrency': t.settledCurrency,
               'type': t.type,
               'merchant': t.merchant,
               'note': t.note,
@@ -452,11 +485,12 @@ class BackupExportService {
             );
       }
 
-      // 3. Subscriptions
+      // 3. Subscriptions (v1 backups auto-default missing currency to IDR)
       final subIds = <String>{};
       for (final s in rawSubs) {
         final id = _reqString(s, 'id');
         final amount = _reqPositiveInt(s, 'amount');
+        final currency = CurrencyRegistry.normalizeCode(s['currency'] as String?);
         final catId = s['categoryId'] as String?;
         subIds.add(id);
         await _db.into(_db.subscriptions).insert(
@@ -464,6 +498,7 @@ class BackupExportService {
                 id: id,
                 name: _reqString(s, 'name'),
                 amount: amount,
+                currency: Value(currency),
                 billingCycle: _reqString(s, 'billingCycle'),
                 nextBillingDate: _reqInt(s, 'nextBillingDate'),
                 reminderDaysBefore:
@@ -484,11 +519,21 @@ class BackupExportService {
         subIds.add(s.id);
       }
 
-      // 4. Transactions
+      // 4. Transactions (v1 backups auto-default missing currency to IDR)
       final txIds = <String>{};
       for (final t in rawTxs) {
         final id = _reqString(t, 'id');
         final amount = _reqPositiveInt(t, 'amount');
+        final currency = CurrencyRegistry.normalizeCode(t['currency'] as String?);
+        final rawSettledAmt = (t['settledAmount'] as num?)?.toInt();
+        final rawSettledCurr = t['settledCurrency'] as String?;
+        final settledAmount =
+            (rawSettledAmt != null && rawSettledAmt > 0) ? rawSettledAmt : null;
+        final settledCurrency = settledAmount != null &&
+                rawSettledCurr != null &&
+                rawSettledCurr.trim().isNotEmpty
+            ? CurrencyRegistry.normalizeCode(rawSettledCurr)
+            : null;
         final catId = t['categoryId'] as String?;
         final subId = t['subscriptionId'] as String?;
         txIds.add(id);
@@ -496,6 +541,9 @@ class BackupExportService {
               TransactionsCompanion.insert(
                 id: id,
                 amount: amount,
+                currency: Value(currency),
+                settledAmount: Value(settledAmount),
+                settledCurrency: Value(settledCurrency),
                 type: _reqString(t, 'type'),
                 merchant: _reqString(t, 'merchant'),
                 note: Value(t['note'] as String?),
@@ -543,10 +591,12 @@ class BackupExportService {
       }
 
       // 6. Safe App Configs (only non-secret keys, updated on replace or if missing on merge)
+      final restoredKeys = <String>{};
       for (final cfg in rawConfigs) {
         final key = (cfg['key'] as String? ?? '').trim();
         if (!safeExportableConfigKeys.contains(key)) continue;
         final value = cfg['value'] as String? ?? '';
+        restoredKeys.add(key);
         if (mode == BackupRestoreMode.replace) {
           await _db.setConfig(key, value);
         } else {
@@ -555,6 +605,15 @@ class BackupExportService {
             await _db.setConfig(key, value);
           }
         }
+      }
+
+      // Migrate legacy v1 `monthly_budget_idr` cleanly into multi-currency budget keys.
+      if (restoredKeys.contains(AppConfigKeys.monthlyBudgetIdr) &&
+          !restoredKeys.contains(AppConfigKeys.monthlyBudgetAmount)) {
+        final legacyVal =
+            await _db.getConfig(AppConfigKeys.monthlyBudgetIdr) ?? '0';
+        await _db.setConfig(AppConfigKeys.monthlyBudgetAmount, legacyVal);
+        await _db.setConfig(AppConfigKeys.monthlyBudgetCurrency, 'IDR');
       }
     });
 

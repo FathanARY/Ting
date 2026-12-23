@@ -8,6 +8,7 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../core/database/database_provider.dart';
 import '../../core/database/ting_database.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/parser/transaction_parser.dart';
@@ -105,6 +106,7 @@ class ShareOcrOutcome {
     this.transactionId,
     this.rawLogId,
     this.amount = 0,
+    this.currency = CurrencyRegistry.defaultCode,
     this.type = TransactionType.expense,
     this.merchant = '',
     this.sourceApp = 'Unknown',
@@ -117,6 +119,7 @@ class ShareOcrOutcome {
   final String? transactionId;
   final String? rawLogId;
   final int amount;
+  final String currency;
   final TransactionType type;
   final String merchant;
   final String sourceApp;
@@ -254,6 +257,7 @@ class ShareOcrIngestor {
             : null;
         final merchant = tx?.merchant ?? 'Transaction';
         final amount = tx?.amount ?? 0;
+        final currency = tx?.currency ?? CurrencyRegistry.defaultCode;
         final sourceApp = tx?.sourceApp ?? 'Unknown';
         final type = tx != null
             ? TransactionType.fromDb(tx.type)
@@ -265,6 +269,7 @@ class ShareOcrIngestor {
             CapturedTransactionAlert(
               transactionId: result.transactionId!,
               amount: amount,
+              currency: currency,
               type: type,
               merchant: merchant,
               sourceApp: sourceApp,
@@ -279,6 +284,7 @@ class ShareOcrIngestor {
           transactionId: result.transactionId,
           rawLogId: result.rawLogId,
           amount: amount,
+          currency: currency,
           type: type,
           merchant: merchant,
           sourceApp: sourceApp,
@@ -307,13 +313,21 @@ class ShareOcrIngestor {
 
       case RawLogStatus.failed:
       case RawLogStatus.pending:
+        final baseCurrency = CurrencyRegistry.normalizeCode(
+          await _db.getConfig('base_currency'),
+        );
         final guessedSource =
             TransactionParser.normalizeSourceApp('Unknown', cleaned);
-        final guessedAmount = TransactionParser.normalizeIdrAmount(cleaned) ?? 0;
+        final guessed = const TransactionParser().extractAmountWithCurrency(
+          cleaned,
+          defaultCurrency: baseCurrency,
+          sourceApp: guessedSource,
+        );
         return ShareOcrOutcome(
           kind: ShareOcrOutcomeKind.needsReview,
           rawLogId: result.rawLogId,
-          amount: guessedAmount,
+          amount: guessed?.amount ?? 0,
+          currency: guessed?.currency ?? baseCurrency,
           sourceApp: guessedSource == 'Unknown' ? 'QRIS' : guessedSource,
           rawText: cleaned,
           message: 'Review extracted receipt details',

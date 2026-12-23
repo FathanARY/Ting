@@ -345,6 +345,7 @@ class EmailIngestor {
                 CapturedTransactionAlert(
                   transactionId: res.transactionId!,
                   amount: tx.amount,
+                  currency: tx.currency,
                   type: tx.type,
                   merchant: tx.merchant,
                   sourceApp: tx.sourceApp,

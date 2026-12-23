@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../database/database_provider.dart';
 import '../database/default_seeds.dart';
 import '../database/ting_database.dart';
+import '../models/currency.dart';
 import '../models/domain_enums.dart';
-import '../utils/idr_formatter.dart';
+import '../utils/money_formatter.dart';
+import 'fx_rate_service.dart';
 import 'reminder_service.dart';
 
 /// Lightweight payload describing a newly captured transaction eligible for a
@@ -17,10 +19,12 @@ class CapturedTransactionAlert {
     required this.merchant,
     required this.sourceApp,
     required this.captureMethod,
+    this.currency = CurrencyRegistry.defaultCode,
   });
 
   final String transactionId;
   final int amount;
+  final String currency;
   final TransactionType type;
   final String merchant;
   final String sourceApp;
@@ -93,8 +97,9 @@ class TransactionAlertService {
       for (final tx in eligible) {
         final isExpense = tx.type == TransactionType.expense;
         final kindLabel = isExpense ? 'Expense' : 'Income';
-        final signedAmount = IdrFormatter.formatSigned(
+        final signedAmount = MoneyFormatter.formatSigned(
           tx.amount,
+          tx.currency,
           isExpense: isExpense,
         );
         final title = '$kindLabel · $signedAmount';
@@ -118,13 +123,23 @@ class TransactionAlertService {
       return eligible.length;
     }
 
+    final baseCurrency = CurrencyRegistry.normalizeCode(
+      await _db.getConfig(AppConfigKeys.baseCurrency),
+    );
+    final fxRates = await FxRateService(database: _db).loadRateTable();
+
     var totalOut = 0;
     var totalIn = 0;
     for (final tx in eligible) {
+      final converted = fxRates.convertMinor(
+        amountMinor: tx.amount,
+        fromCurrency: tx.currency,
+        toCurrency: baseCurrency,
+      );
       if (tx.type == TransactionType.expense) {
-        totalOut += tx.amount;
+        totalOut += converted;
       } else {
-        totalIn += tx.amount;
+        totalIn += converted;
       }
     }
 
@@ -132,11 +147,13 @@ class TransactionAlertService {
     final String body;
     if (totalOut > 0 && totalIn > 0) {
       body =
-          'Out ${IdrFormatter.formatSigned(totalOut, isExpense: true)} · In ${IdrFormatter.formatSigned(totalIn, isExpense: false)}';
+          'Out ${MoneyFormatter.formatSigned(totalOut, baseCurrency, isExpense: true)} · In ${MoneyFormatter.formatSigned(totalIn, baseCurrency, isExpense: false)}';
     } else if (totalOut > 0) {
-      body = 'Total spent ${IdrFormatter.formatSigned(totalOut, isExpense: true)}';
+      body =
+          'Total spent ${MoneyFormatter.formatSigned(totalOut, baseCurrency, isExpense: true)}';
     } else {
-      body = 'Total received ${IdrFormatter.formatSigned(totalIn, isExpense: false)}';
+      body =
+          'Total received ${MoneyFormatter.formatSigned(totalIn, baseCurrency, isExpense: false)}';
     }
 
     final batchId =

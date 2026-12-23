@@ -8,7 +8,7 @@ import '../database/database_provider.dart';
 import '../database/ting_database.dart';
 import '../models/domain_enums.dart';
 import '../parser/subscription_matcher.dart';
-import '../utils/idr_formatter.dart';
+import '../utils/money_formatter.dart';
 
 enum NotificationChannelKind {
   billReminders,
@@ -192,7 +192,7 @@ class ReminderService {
           ? '${sub.name} is due today'
           : '${sub.name} due in $days ${days == 1 ? 'day' : 'days'}';
       final body =
-          '${IdrFormatter.format(sub.amount)} · Renews ${DateFormat('d MMM').format(dueLocal)}';
+          '${MoneyFormatter.format(sub.amount, sub.currency)} · Renews ${DateFormat('d MMM').format(dueLocal)}';
 
       final notifId = sub.id.hashCode & 0x7FFFFFFF;
       await dispatcher.show(

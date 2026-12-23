@@ -261,6 +261,7 @@ class IosShortcutBridge {
                     CapturedTransactionAlert(
                       transactionId: outcome.transactionId!,
                       amount: outcome.amount,
+                      currency: outcome.currency,
                       type: outcome.type,
                       merchant: outcome.merchant,
                       sourceApp: outcome.sourceApp,
@@ -298,6 +299,7 @@ class IosShortcutBridge {
                     CapturedTransactionAlert(
                       transactionId: result.transactionId!,
                       amount: tx.amount,
+                      currency: tx.currency,
                       type: tx.type,
                       merchant: tx.merchant,
                       sourceApp: tx.sourceApp,

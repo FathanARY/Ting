@@ -248,4 +248,143 @@ void main() {
       'A &amp; B &lt; C &gt; &quot;D&quot;',
     );
   });
+
+  test('exports multi-currency Excel with Amount, Currency, and Base Currency columns',
+      () async {
+    final nowMs = DateTime(2026, 12, 23, 10, 0).toUtc().millisecondsSinceEpoch;
+    await db.setConfig(AppConfigKeys.baseCurrency, 'USD');
+    await db.setConfig(
+      AppConfigKeys.fxRatesJson,
+      '{"USD":1.0,"IDR":16000.0}',
+    );
+    await db.insertTransaction(
+      TransactionsCompanion.insert(
+        id: 'tx-usd',
+        amount: 2000, // $20.00
+        currency: const Value('USD'),
+        type: 'expense',
+        merchant: 'OpenAI ChatGPT',
+        categoryId: const Value(DefaultCategoryIds.subscriptions),
+        sourceApp: 'OpenAI',
+        captureMethod: 'email',
+        timestamp: nowMs,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.insertTransaction(
+      TransactionsCompanion.insert(
+        id: 'tx-idr',
+        amount: 160000, // Rp 160.000 -> $10.00
+        currency: const Value('IDR'),
+        type: 'expense',
+        merchant: 'Fore Coffee',
+        categoryId: const Value(DefaultCategoryIds.foodDrink),
+        sourceApp: 'BCA',
+        captureMethod: 'android_notif',
+        timestamp: nowMs,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+
+    final export = await service.buildTransactionsExcel();
+    final entries = _readZipUtf8Entries(export.bytes);
+    final sheet1 = entries['xl/worksheets/sheet1.xml']!;
+    final sheet2 = entries['xl/worksheets/sheet2.xml']!;
+
+    expect(sheet1, contains('Amount (USD)'));
+    expect(sheet1, contains('<t>USD</t>'));
+    expect(sheet1, contains('<t>IDR</t>'));
+    expect(sheet1, contains('<v>-20.00</v>'));
+    expect(sheet1, contains('<v>-160000</v>'));
+    expect(sheet1, contains('<v>-10.00</v>'));
+    expect(sheet2, contains('Base Currency'));
+    expect(sheet2, contains('Total Expense (USD)'));
+    expect(sheet2, contains('<v>30.00</v>'));
+  });
+
+  test('restores legacy schema v1 backup defaulting currencies cleanly to IDR and round-trips v2',
+      () async {
+    final nowMs = DateTime(2026, 12, 23, 10, 0).toUtc().millisecondsSinceEpoch;
+    final legacyV1 = jsonEncode({
+      'app': 'Ting',
+      'schemaVersion': 1,
+      'exportedAt': '2026-12-20T00:00:00Z',
+      'categories': const [],
+      'categoryRules': const [],
+      'subscriptions': [
+        {
+          'id': 'sub-legacy',
+          'name': 'Spotify',
+          'amount': 55000,
+          'billingCycle': 'monthly',
+          'nextBillingDate': nowMs,
+          'reminderDaysBefore': 3,
+          'isActive': true,
+          'createdAt': nowMs,
+          'updatedAt': nowMs,
+        },
+      ],
+      'transactions': [
+        {
+          'id': 'tx-legacy',
+          'amount': 45000,
+          'type': 'expense',
+          'merchant': 'Kopi Kenangan',
+          'sourceApp': 'BCA',
+          'captureMethod': 'android_notif',
+          'timestamp': nowMs,
+          'isAutoCategorized': true,
+          'createdAt': nowMs,
+          'updatedAt': nowMs,
+        },
+      ],
+      'rawLogs': const [],
+      'configs': [
+        {'key': AppConfigKeys.monthlyBudgetIdr, 'value': '5000000', 'updatedAt': nowMs},
+      ],
+    });
+
+    await service.restoreBackupJson(legacyV1, mode: BackupRestoreMode.replace);
+    final txs = await db.getAllTransactions();
+    final subs = await db.getAllSubscriptions();
+    expect(txs.single.currency, 'IDR');
+    expect(subs.single.currency, 'IDR');
+    expect(await db.getConfig(AppConfigKeys.monthlyBudgetAmount), '5000000');
+    expect(await db.getConfig(AppConfigKeys.monthlyBudgetCurrency), 'IDR');
+
+    // Now test v2 round-trip preserving foreign currency + settled override + FX rates
+    await db.setConfig(AppConfigKeys.baseCurrency, 'SGD');
+    await db.setConfig(AppConfigKeys.fxManualOverridesJson, '{"SGD":1.30}');
+    await db.insertTransaction(
+      TransactionsCompanion.insert(
+        id: 'tx-v2-usd',
+        amount: 2000,
+        currency: const Value('USD'),
+        settledAmount: const Value(328450),
+        settledCurrency: const Value('IDR'),
+        type: 'expense',
+        merchant: 'OpenAI',
+        sourceApp: 'BCA',
+        captureMethod: 'email',
+        timestamp: nowMs,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    final v2Backup = await service.buildFullBackup();
+    expect(v2Backup.preview.schemaVersion, 2);
+
+    await service.restoreBackupJson(
+      utf8.decode(v2Backup.bytes),
+      mode: BackupRestoreMode.replace,
+    );
+    final restoredUsd = await db.getTransactionById('tx-v2-usd');
+    expect(restoredUsd?.currency, 'USD');
+    expect(restoredUsd?.settledAmount, 328450);
+    expect(restoredUsd?.settledCurrency, 'IDR');
+    expect(await db.getConfig(AppConfigKeys.baseCurrency), 'SGD');
+    expect(await db.getConfig(AppConfigKeys.fxManualOverridesJson), '{"SGD":1.30}');
+  });
 }
