@@ -1,7 +1,7 @@
 workflows:
-  ios-sideload-ipa:
-    name: Ting! iOS SideStore IPA
-    max_build_duration: 45
+  release-android-ios:
+    name: Ting! Release (Android + iOS)
+    max_build_duration: 60
     instance_type: mac_mini_m2
     triggering:
       events:
@@ -11,11 +11,13 @@ workflows:
           include: true
     environment:
       groups:
-        # Create an environment variable group named "github_release" in Codemagic UI
-        # containing GITHUB_TOKEN (GitHub Fine-Grained PAT with Contents: Read & write).
+        # Environment variable group "github_release" in Codemagic UI:
+        #   - GITHUB_TOKEN (required: GitHub Fine-Grained PAT with Contents: Read & write)
+        #   - ANDROID_KEYSTORE_BASE64 / ANDROID_STORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD (optional)
         - github_release
       flutter: stable
       xcode: latest
+      java: 17
       vars:
         GITHUB_REPO: "FathanARY/TingApp"
         # Replace with your iCloud Shortcut URL anytime to enable 1-tap Back Tap setup
@@ -25,11 +27,48 @@ workflows:
         script: |
           flutter --version
           xcodebuild -version
+          java -version
       - name: Install dependencies & verify Dart core
         script: |
           flutter pub get
           flutter analyze
           flutter test
+      - name: Configure optional Android release signing
+        script: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_STORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            python3 -c 'import base64, pathlib, os; pathlib.Path("android/app/upload-keystore.jks").write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"]))'
+            printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$ANDROID_STORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" > android/key.properties
+            echo "Configured release keystore signing."
+          else
+            echo "No release keystore configured; building with Gradle debug-key fallback."
+          fi
+      - name: Build universal & split-ABI Android release APKs
+        script: |
+          trap 'rm -f android/app/upload-keystore.jks android/key.properties' EXIT
+          if [ -n "${CM_TAG:-}" ]; then
+            VERSION="$CM_TAG"
+          else
+            PUBSPEC_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | cut -d'+' -f1)
+            VERSION="v${PUBSPEC_VER:-1.0.0}"
+          fi
+
+          flutter build apk --release
+          flutter build apk --release --split-per-abi
+
+          rm -rf build/release-apks
+          mkdir -p build/release-apks
+
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "build/release-apks/Ting-${VERSION}-universal.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            "build/release-apks/Ting-${VERSION}-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            "build/release-apks/Ting-${VERSION}-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk \
+            "build/release-apks/Ting-${VERSION}-x86_64.apk"
+
+          ls -lh build/release-apks/
       - name: Build unsigned iOS Release app
         script: |
           flutter precache --ios
@@ -54,81 +93,10 @@ workflows:
           rm -rf build/ipa/Payload/Runner.app/_CodeSignature
           (cd build/ipa && zip -r -y "../${IPA_NAME}" Payload)
           ls -lh "build/${IPA_NAME}"
-      - name: Publish SideStore IPA to GitHub Release
+      - name: Publish Android APKs & iOS IPA to GitHub Release
         script: |
           IPA_PATH=$(ls build/Ting-*-iOS-SideStore.ipa | head -n 1)
-          python3 ios/scripts/publish_github_release.py "$IPA_PATH" "Ting-{version}-iOS-SideStore.ipa"
-    artifacts:
-      - build/Ting-*-iOS-SideStore.ipa
-
-  android-release-apk:
-    name: Ting! Android Release APK
-    max_build_duration: 45
-    instance_type: mac_mini_m2
-    triggering:
-      events:
-        - tag
-      tag_patterns:
-        - pattern: 'v*'
-          include: true
-    environment:
-      groups:
-        # Reuses GITHUB_TOKEN (and optional ANDROID_KEYSTORE_* signing vars if added)
-        - github_release
-      flutter: stable
-      java: 17
-      vars:
-        GITHUB_REPO: "FathanARY/TingApp"
-    scripts:
-      - name: Print toolchain versions
-        script: |
-          flutter --version
-          java -version
-      - name: Install dependencies & verify Dart core
-        script: |
-          flutter pub get
-          flutter analyze
-          flutter test
-      - name: Configure optional Android release signing
-        script: |
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_STORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
-            python3 -c 'import base64, os, pathlib; pathlib.Path("android/app/upload-keystore.jks").write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"]))'
-            printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-              "$ANDROID_STORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" > android/key.properties
-            echo "Configured release keystore signing."
-          else
-            echo "No release keystore configured; building with Gradle debug-key fallback."
-          fi
-      - name: Build universal & split-ABI Android release APKs
-        script: |
-          if [ -n "${CM_TAG:-}" ]; then
-            VERSION="$CM_TAG"
-          else
-            PUBSPEC_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | cut -d'+' -f1)
-            VERSION="v${PUBSPEC_VER:-1.0.0}"
-          fi
-
-          flutter build apk --release
-          flutter build apk --release --split-per-abi
-
-          rm -rf build/release-apks
-          mkdir -p build/release-apks
-
-          cp build/app/outputs/flutter-apk/app-release.apk \
-            "build/release-apks/Ting-${VERSION}-universal.apk"
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
-            "build/release-apks/Ting-${VERSION}-arm64-v8a.apk"
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
-            "build/release-apks/Ting-${VERSION}-armeabi-v7a.apk"
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk \
-            "build/release-apks/Ting-${VERSION}-x86_64.apk"
-
-          ls -lh build/release-apks/
-      - name: Publish Android APKs to GitHub Release
-        script: |
-          python3 ios/scripts/publish_github_release.py --files build/release-apks/Ting-*.apk
-      - name: Clean up temporary signing files
-        script: |
-          rm -f android/app/upload-keystore.jks android/key.properties
+          python3 ios/scripts/publish_github_release.py --files build/release-apks/Ting-*.apk "$IPA_PATH"
     artifacts:
       - build/release-apks/Ting-*.apk
+      - build/Ting-*-iOS-SideStore.ipa

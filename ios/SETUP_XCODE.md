@@ -14,8 +14,8 @@ All Swift source files, `ALTAppGroups` / dynamic App Groups resolution, URL sche
      - **Variable name:** `GITHUB_TOKEN`
      - **Variable value:** your token (check **Secure**)
      - **Group:** `github_release`
-3. Click **Start new build** → select branch `main` (or tag `v*`) & workflow **`Ting! iOS SideStore IPA`**.
-   - Codemagic builds `Ting-vX.Y.Z-iOS-SideStore.ipa`, automatically uploads it to the matching GitHub Release (e.g., `v1.0.0` from `CM_TAG` or `pubspec.yaml`), and updates `SHA256SUMS.txt`.
+3. Click **Start new build** → select branch `main` (or tag `v*`) & workflow **`Ting! Release (Android + iOS)`**.
+   - Codemagic builds both the Android APKs (`Ting-vX.Y.Z-*.apk`) and `Ting-vX.Y.Z-iOS-SideStore.ipa` in one run, automatically uploads them to the matching GitHub Release (e.g., `v1.1.0` from `CM_TAG` or `pubspec.yaml`) with `RELEASE_NOTES.md`, and updates `SHA256SUMS.txt`.
    - Future `v*` git tags also trigger Codemagic automatically!
 4. Download **`Ting-vX.Y.Z-iOS-SideStore.ipa`** from [GitHub Releases](https://github.com/FathanARY/TingApp/releases/latest) (or Codemagic **Artifacts**) on your iPhone → open **SideStore** → tap **`+`** → install.
 
