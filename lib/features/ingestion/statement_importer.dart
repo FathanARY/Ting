@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/database/default_seeds.dart';
 import '../../core/database/ting_database.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/parser/auto_categorizer.dart';
@@ -17,6 +18,7 @@ import '../../core/parser/owner_name_matcher.dart';
 import '../../core/parser/statement_parser.dart';
 import '../../core/parser/subscription_matcher.dart';
 import '../../core/parser/transaction_parser.dart';
+import '../../core/services/fx_rate_service.dart';
 import 'share_ocr_ingestor.dart';
 
 /// Descriptor returned by the native OS file picker for bank statements.
@@ -63,6 +65,7 @@ class StatementImportCandidate {
     required this.sourceApp,
     required this.rawLine,
     required this.rawHash,
+    this.currency = CurrencyRegistry.defaultCode,
     this.note,
     this.isDuplicate = false,
     this.isSelfTransfer = false,
@@ -74,6 +77,7 @@ class StatementImportCandidate {
   final String id;
   final DateTime timestamp;
   final int amount;
+  final String currency;
   final TransactionType type;
   final String merchant;
   final String sourceApp;
@@ -89,11 +93,13 @@ class StatementImportCandidate {
   StatementImportCandidate copyWith({
     bool? selected,
     String? sourceApp,
+    String? currency,
   }) {
     return StatementImportCandidate(
       id: id,
       timestamp: timestamp,
       amount: amount,
+      currency: currency ?? this.currency,
       type: type,
       merchant: merchant,
       sourceApp: sourceApp ?? this.sourceApp,
@@ -114,6 +120,7 @@ class StatementLoadOutcome {
     required this.file,
     required this.candidates,
     required this.detectedBank,
+    this.detectedCurrency = CurrencyRegistry.defaultCode,
     this.headers = const [],
     this.table = const [],
     this.mapping,
@@ -127,6 +134,7 @@ class StatementLoadOutcome {
   final PickedStatementFile file;
   final List<StatementImportCandidate> candidates;
   final String detectedBank;
+  final String detectedCurrency;
   final List<String> headers;
   final List<List<String>> table;
   final StatementColumnMapping? mapping;
@@ -283,9 +291,13 @@ class StatementImporter {
     PickedStatementFile file, {
     String? password,
     String? sourceBankOverride,
+    String? currencyOverride,
     int maxOcrPages = 10,
   }) async {
     final ext = file.extension.toLowerCase();
+    final baseCurrency = CurrencyRegistry.normalizeCode(
+      await _db.getConfig(AppConfigKeys.baseCurrency),
+    );
 
     if (ext == 'csv' || ext == 'txt') {
       final raw = await File(file.path).readAsString();
@@ -294,6 +306,7 @@ class StatementImporter {
         file: file,
         table: table,
         sourceBankOverride: sourceBankOverride,
+        currencyOverride: currencyOverride,
       );
     }
 
@@ -304,6 +317,7 @@ class StatementImporter {
         file: file,
         table: table,
         sourceBankOverride: sourceBankOverride,
+        currencyOverride: currencyOverride,
       );
     }
 
@@ -364,12 +378,15 @@ class StatementImporter {
       final parsed = statementParser.parsePdfPages(
         pages,
         sourceBankOverride: sourceBankOverride,
+        currencyOverride: currencyOverride,
+        defaultCurrency: baseCurrency,
       );
       final candidates = await flagDuplicates(parsed.rows);
       return StatementLoadOutcome(
         file: file,
         candidates: candidates,
         detectedBank: parsed.detectedBank,
+        detectedCurrency: parsed.detectedCurrency,
         skippedRows: parsed.skippedRows,
         usedOcrFallback: usedOcr,
       );
@@ -389,17 +406,24 @@ class StatementImporter {
     required List<List<String>> table,
     StatementColumnMapping? overrideMapping,
     String? sourceBankOverride,
+    String? currencyOverride,
   }) async {
+    final baseCurrency = CurrencyRegistry.normalizeCode(
+      await _db.getConfig(AppConfigKeys.baseCurrency),
+    );
     final parsed = statementParser.parseTabular(
       table,
       overrideMapping: overrideMapping,
       sourceBankOverride: sourceBankOverride,
+      currencyOverride: currencyOverride,
+      defaultCurrency: baseCurrency,
     );
     final candidates = await flagDuplicates(parsed.rows);
     return StatementLoadOutcome(
       file: file,
       candidates: candidates,
       detectedBank: parsed.detectedBank,
+      detectedCurrency: parsed.detectedCurrency,
       headers: parsed.headers,
       table: parsed.table,
       mapping: parsed.mapping,
@@ -439,7 +463,7 @@ class StatementImporter {
       }
     }
 
-    // Track remaining existing transactions per `(localDayKey|type|amount)` bucket
+    // Track remaining existing transactions per `(localDayKey|type|currency|amount)` bucket
     // so genuine repeat purchases on the same day aren't over-flagged.
     final sameDayBuckets = <String, List<String>>{};
     for (final tx in existingTxs) {
@@ -447,7 +471,7 @@ class StatementImporter {
         tx.timestamp,
         isUtc: true,
       ).toLocal();
-      final key = _sameDayBucketKey(local, tx.type, tx.amount);
+      final key = _sameDayBucketKey(local, tx.type, tx.currency, tx.amount);
       sameDayBuckets.putIfAbsent(key, () => []).add(tx.id);
     }
 
@@ -472,6 +496,7 @@ class StatementImporter {
         final key = _sameDayBucketKey(
           draft.timestamp,
           draft.type.dbValue,
+          draft.currency,
           draft.amount,
         );
         final bucket = sameDayBuckets[key];
@@ -499,6 +524,7 @@ class StatementImporter {
           id: 'stmt_cand_$i',
           timestamp: draft.timestamp,
           amount: draft.amount,
+          currency: draft.currency,
           type: draft.type,
           merchant: draft.merchant,
           sourceApp: draft.sourceApp,
@@ -535,6 +561,7 @@ class StatementImporter {
 
     final ruleRows = await _db.getAllCategoryRules();
     final categoryRows = await _db.getAllCategories();
+    final fxRates = await FxRateService(database: _db).loadRateTable();
     final categoryTypesById = {
       for (final c in categoryRows) c.id: c.type,
     };
@@ -582,6 +609,7 @@ class StatementImporter {
                   id: s.id,
                   name: s.name,
                   amount: s.amount,
+                  currency: s.currency,
                   billingCycle: BillingCycle.fromDb(s.billingCycle),
                   nextBillingDateMs: s.nextBillingDate,
                   reminderDaysBefore: s.reminderDaysBefore,
@@ -594,6 +622,8 @@ class StatementImporter {
               .toList();
           matchedSub = subscriptionMatcher.findMatch(
             amount: item.amount,
+            currency: item.currency,
+            fxRates: fxRates,
             type: item.type,
             merchant: item.merchant,
             rawText: item.rawLine,
@@ -615,6 +645,7 @@ class StatementImporter {
           TransactionsCompanion.insert(
             id: txId,
             amount: item.amount,
+            currency: Value(item.currency),
             type: item.type.dbValue,
             merchant: item.merchant,
             note: Value(item.note),
@@ -671,11 +702,16 @@ class StatementImporter {
     );
   }
 
-  static String _sameDayBucketKey(DateTime local, String type, int amount) {
+  static String _sameDayBucketKey(
+    DateTime local,
+    String type,
+    String currency,
+    int amount,
+  ) {
     final y = local.year.toString().padLeft(4, '0');
     final m = local.month.toString().padLeft(2, '0');
     final d = local.day.toString().padLeft(2, '0');
-    return '$y-$m-$d|$type|$amount';
+    return '$y-$m-$d|$type|${CurrencyRegistry.normalizeCode(currency)}|$amount';
   }
 }
 

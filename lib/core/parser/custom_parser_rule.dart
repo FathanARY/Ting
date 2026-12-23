@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/currency.dart';
 import '../models/domain_enums.dart';
 
 /// How a custom parser rule resolves transaction direction (`expense` vs `income`).
@@ -33,6 +34,7 @@ class CustomParserRule {
     required this.pattern,
     this.sourceContains = '',
     this.typeMode = CustomParserTypeMode.auto,
+    this.defaultCurrency,
     this.priority = 10,
     this.enabled = true,
     this.isGuided = true,
@@ -50,6 +52,11 @@ class CustomParserRule {
   final String sourceContains;
 
   final CustomParserTypeMode typeMode;
+
+  /// Optional ISO-4217 currency code (e.g. `'USD'`, `'SGD'`, `'IDR'`).
+  /// When `null`, auto-detects from matched amount symbol/code or active Base Currency.
+  final String? defaultCurrency;
+
   final int priority;
   final bool enabled;
 
@@ -65,6 +72,8 @@ class CustomParserRule {
     String? pattern,
     String? sourceContains,
     CustomParserTypeMode? typeMode,
+    String? defaultCurrency,
+    bool clearDefaultCurrency = false,
     int? priority,
     bool? enabled,
     bool? isGuided,
@@ -78,6 +87,9 @@ class CustomParserRule {
       pattern: pattern ?? this.pattern,
       sourceContains: sourceContains ?? this.sourceContains,
       typeMode: typeMode ?? this.typeMode,
+      defaultCurrency: clearDefaultCurrency
+          ? null
+          : (defaultCurrency ?? this.defaultCurrency),
       priority: priority ?? this.priority,
       enabled: enabled ?? this.enabled,
       isGuided: isGuided ?? this.isGuided,
@@ -93,6 +105,8 @@ class CustomParserRule {
         'pattern': pattern,
         'sourceContains': sourceContains,
         'typeMode': typeMode.value,
+        if (defaultCurrency != null && defaultCurrency!.trim().isNotEmpty)
+          'defaultCurrency': CurrencyRegistry.normalizeCode(defaultCurrency),
         'priority': priority,
         'enabled': enabled,
         'isGuided': isGuided,
@@ -106,6 +120,7 @@ class CustomParserRule {
     final pattern = (map['pattern'] as String? ?? '').trim();
     if (id.isEmpty || name.isEmpty || pattern.isEmpty) return null;
     final sourceApp = (map['sourceApp'] as String? ?? '').trim();
+    final rawCurrency = (map['defaultCurrency'] as String? ?? '').trim();
     return CustomParserRule(
       id: id,
       name: name,
@@ -113,6 +128,9 @@ class CustomParserRule {
       pattern: pattern,
       sourceContains: (map['sourceContains'] as String? ?? '').trim(),
       typeMode: CustomParserTypeMode.fromValue(map['typeMode'] as String?),
+      defaultCurrency: rawCurrency.isEmpty
+          ? null
+          : CurrencyRegistry.normalizeCode(rawCurrency),
       priority: (map['priority'] as num?)?.toInt() ?? 10,
       enabled: map['enabled'] as bool? ?? true,
       isGuided: map['isGuided'] as bool? ?? false,
@@ -176,9 +194,11 @@ class CustomParserRule {
       buf.write(')');
     }
 
-    // Amount lookahead: matches optional Rp/IDR + grouped or plain IDR digits.
+    // Amount lookahead: matches optional currency symbol/code + grouped or plain digits.
+    const currSym =
+        r'(?:Rp\.?|IDR|US\$|USD|S\$|SGD|A\$|AUD|C\$|CAD|HK\$|HKD|NT\$|TWD|NZ\$|NZD|MX\$|MXN|CN¥|CNY|RMB|RM|MYR|EUR|GBP|JPY|THB|KRW|PHP|VND|CHF|INR|AED|SAR|TRY|BRL|R\$|\$|€|£|¥|฿|₩|₱|₫|₹|₺)';
     const amountGroup =
-        r'(?<amount>(?:Rp\.?|IDR)?\s*[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{2})?|(?:Rp\.?|IDR)?\s*[0-9]+(?:[.,][0-9]{2})?)';
+        '(?<amount>(?:$currSym)?\\s*[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|(?:$currSym)?\\s*[0-9]+(?:[.,][0-9]{1,2})?)';
     if (cleanAmountPrefix.isNotEmpty) {
       buf.write(r'(?=[\s\S]*?');
       buf.write(RegExp.escape(cleanAmountPrefix));
@@ -188,7 +208,7 @@ class CustomParserRule {
     } else {
       buf.write(r'(?=[\s\S]*?');
       buf.write(
-        r'(?<amount>(?:Rp\.?|IDR)\s*[0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{2})?)',
+        '(?<amount>$currSym\\s*[0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?)',
       );
       buf.write(')');
     }
@@ -200,6 +220,13 @@ class CustomParserRule {
         'nominal',
         r'rp\.?',
         'idr',
+        'usd',
+        'sgd',
+        'myr',
+        'eur',
+        'gbp',
+        'jpy',
+        'rm',
         'berhasil',
         'sukses',
         'selesai',

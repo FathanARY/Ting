@@ -1,14 +1,16 @@
+import '../models/currency.dart';
 import '../models/domain_enums.dart';
 import '../models/raw_input.dart';
+import '../utils/money_formatter.dart';
 import 'custom_parser_rule.dart';
 import 'owner_name_matcher.dart';
 
-/// Pure-Dart deterministic parser for Indonesian bank, digital bank, e-wallet,
-/// QRIS, and subscription transaction texts.
+/// Pure-Dart deterministic parser for Indonesian and international bank,
+/// digital bank, e-wallet, QRIS, and subscription transaction texts.
 ///
 /// Architectural invariant (AGENTS.md):
 /// - Zero Flutter UI, Drift, or platform imports.
-/// - Zero floating-point math for monetary values (strictly whole-integer IDR `int`).
+/// - Zero floating-point math for monetary values (strictly integer minor units `int`).
 class TransactionParser {
   const TransactionParser({
     this.ownerMatcher = const OwnerNameMatcher(),
@@ -159,8 +161,9 @@ class TransactionParser {
   /// channels so news/editorial mentions of `Rp ...` are ignored cleanly.
   static final RegExp _confirmedTxVerbRegex = RegExp(
     r'\b(berhasil|sukses|dibayar|terbayar|diterima|menerima|terpotong|'
-    r'debit|autodebet|auto\s*debit|kredit|mutasi|charged|billed|paid|'
-    r'payment\s+successful|your\s+receipt|receipt\s+from|receipt|'
+    r'debit|autodebet|auto\s*debit|kredit|mutasi|charged|billed|paid|spent|'
+    r'purchased|purchase\s+(?:of|at)|payment\s+(?:of|to|successful|received|confirmed)|'
+    r'your\s+receipt|receipt\s+from|receipt|order\s+confirmed|'
     r'bukti\s+(?:transaksi|transfer|pembayaran)|struk\s+(?:pembayaran|transaksi)|'
     r'notifikasi\s+transaksi|rincian\s+transaksi|detail\s+transaksi|'
     r'transaksi\s+(?:sebesar|berhasil|qris|rp|idr|keluar|masuk)|'
@@ -188,10 +191,13 @@ class TransactionParser {
   /// Word-boundary-safe financial token check (prevents `corp`, `android`,
   /// `akreditasi`, or `terima kasih` from matching as financial signals).
   static final RegExp _financialSignalRegex = RegExp(
-    r'(?<![A-Za-z0-9])(?:rp\.?|idr)(?=\s*[0-9])|'
+    r'(?<![A-Za-z0-9])(?:rp\.?|idr|us\$|usd|s\$|sgd|a\$|aud|c\$|cad|hk\$|hkd|'
+    r'nt\$|twd|nz\$|nzd|mx\$|mxn|cn¥|cny|rmb|rm|myr|eur|gbp|jpy|thb|krw|php|'
+    r'vnd|chf|inr|aed|sar|try|brl|r\$|\$|€|£|¥|฿|₩|₱|₫|₹|₺)(?=\s*[0-9])|'
     r'\b(qris|berhasil|sukses|pembayaran|pembelian|transfer|debit|kredit|'
     r'terbayar|dibayar|diterima|menerima|bayar|tagihan|top\s*up|isi\s+saldo|'
-    r'struk|total\s+bayar|receipt|charged|billed|paid|transaksi|saldo|refund|'
+    r'struk|total\s+bayar|receipt|charged|billed|paid|spent|purchase|purchased|'
+    r'payment|debited|credited|transaksi|saldo|refund|'
     r'cashback|gaji|payroll|mutasi|autodebet|auto\s*debit|invoice)\b',
     caseSensitive: false,
   );
@@ -202,7 +208,7 @@ class TransactionParser {
     r'menerima\s+dana|menerima\s+uang|menerima\s+rp|menerima\s+idr|terima\s+uang|'
     r'kredit\s+rekening|mutasi\s+kredit|top\s*up\s+.*berhasil|top\s*up\s+ovo|'
     r'isi\s+saldo\s+.*berhasil|cashback\s+(masuk|sebesar|berhasil)|refund|'
-    r'gaji|salary|payroll|bunga\s+tabungan|received\s+from|credited)\b',
+    r'gaji|salary|payroll|bunga\s+tabungan|received\s+from|you\s+received|credited)\b',
     caseSensitive: false,
   );
 
@@ -211,7 +217,8 @@ class TransactionParser {
     r'uang\s+keluar|dana\s+keluar|keluar\s+sebesar|transfer\s+ke|transfer\s+berhasil\s+ke|'
     r'berhasil\s+transfer\s+ke|kirim\s+uang|mengirim(?:kan)?\s+(?:uang|dana)|berhasil\s+kirim|'
     r'kamu\s+(?:telah\s+|baru\s+saja\s+)?(?:bayar|membayar|kirim|mengirim(?:kan)?)|'
-    r'qris|tagihan|terpotong|tarik\s+tunai|charged|billed|paid|payment|receipt|'
+    r'qris|tagihan|terpotong|tarik\s+tunai|charged|billed|paid|spent|purchase|purchased|'
+    r'debited|payment|receipt|'
     r'transaksi\s+sebesar|transaksi\s+qris|transaksi\s+rp|transaksi\s+idr|biaya\s+admin)\b',
     caseSensitive: false,
   );
@@ -305,16 +312,49 @@ class TransactionParser {
     'blu',
   };
 
-  /// Matches currency-prefixed IDR tokens at a clean non-alphanumeric boundary:
-  /// `Rp 50.000`, `Rp50.000,00`, `Rp. 1.250.000`, `IDR 150,000.00`, `IDR 45000`.
-  /// Will NOT match inside words like `corp 2026` or `grp123`.
+  /// Matches currency-prefixed IDR tokens at a clean non-alphanumeric boundary.
   static final RegExp _currencyAmountRegex = RegExp(
     r'(?<![A-Za-z0-9])(?:Rp\.?|IDR)\s*([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{2})?|[0-9]+(?:[.,][0-9]{2})?)',
     caseSensitive: false,
   );
 
+  /// Prefix-form multi-currency matcher (longer disambiguated symbols before bare `$`/`¥`).
+  static final RegExp _multiCurrencyPrefixRegex = RegExp(
+    r'(?<![A-Za-z0-9])'
+    r'(Rp\.?|IDR|US\$|USD|S\$|SGD|A\$|AUD|C\$|CAD|HK\$|HKD|NT\$|TWD|NZ\$|NZD|'
+    r'MX\$|MXN|CN¥|CNY|RMB|RM|MYR|EUR|GBP|JPY|THB|KRW|PHP|VND|CHF|INR|AED|SAR|'
+    r'TRY|BRL|R\$|\$|€|£|¥|฿|₩|₱|₫|₹|₺)\s*'
+    r'([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)',
+    caseSensitive: false,
+  );
+
+  /// Suffix-form multi-currency matcher (e.g. `20.00 USD`, `15,50 EUR`, `1,500 JPY`, `9.99€`).
+  static final RegExp _multiCurrencySuffixRegex = RegExp(
+    r'(?<![A-Za-z0-9.])'
+    r'([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)\s*'
+    r'(IDR|USD|SGD|MYR|EUR|GBP|JPY|AUD|THB|KRW|CNY|RMB|HKD|TWD|PHP|VND|CAD|CHF|'
+    r'NZD|INR|AED|SAR|TRY|BRL|€|£|¥|₩|₫)(?![A-Za-z0-9])',
+    caseSensitive: false,
+  );
+
+  static const Set<String> _indonesianBankSources = {
+    'BCA',
+    'blu',
+    'Bank Jago',
+    'SeaBank',
+    'Jenius',
+    'GoPay',
+    'OVO',
+    'DANA',
+    'ShopeePay',
+    'Mandiri',
+    'BRI',
+    'BNI',
+    'QRIS',
+  };
+
   static final RegExp _balanceContextRegex = RegExp(
-    r'(sisa\s+saldo|saldo\s+akhir|saldo\s+tersedia|saldo\s+anda|saldo\s*:|balance\s*:)\s*$',
+    r'(sisa\s+saldo|saldo\s+akhir|saldo\s+tersedia|saldo\s+anda|saldo\s*:|balance\s*:|available\s+balance\s*:?)\s*$',
     caseSensitive: false,
   );
 
@@ -322,35 +362,28 @@ class TransactionParser {
   /// rather than an executed transaction amount (e.g. "minimal Rp 100.000",
   /// "harga emas Rp 1.500.000").
   static final RegExp _nonTxAmountPrefixRegex = RegExp(
-    r'(?:minimal(?:\s+transaksi|\s+belanja|\s+saldo)?|mulai\s+dari|hingga|s/?d|'
-    r'up\s+to|harga\s+(?:emas|saham|bbm|minyak|beras)|kurs)\s*$',
+    r'(?:minimal(?:\s+transaksi|\s+belanja|\s+saldo)?|min\.?\s+spend|minimum\s+spend|'
+    r'mulai\s+dari|hingga|s/?d|up\s+to|harga\s+(?:emas|saham|bbm|minyak|beras)|kurs|'
+    r'1\s+(?:usd|sgd|eur|gbp|aud|myr|jpy)\s*=)\s*$',
     caseSensitive: false,
   );
 
   /// Trailing magnitude words or commodity/FX rate suffixes used in news
   /// articles and promos (e.g. `Rp 1,5 juta`, `Rp 271 triliun`, `Rp 16.200/USD`,
-  /// `Rp 1.500.000 per gram`). Subscription `/bulan` & `/tahun` stay allowed.
+  /// `Rp 1.500.000 per gram`). Subscription `/bulan`, `/month`, `/yr` stay allowed.
   static final RegExp _newsScaleOrRateSuffixRegex = RegExp(
     r'^(?:[.,][0-9]+)?\s*(?:ribu|rb|juta|jt|miliar|milyar|triliun|million|billion|trillion)\b|'
-    r'^\s*(?:/|per\s+)(?:usd|eur|sgd|jpy|gbp|aud|dolar|dollar|gram|gr|kg|liter|ltr|lembar|saham|km|m2|unit|pcs|orang|pax)\b|'
+    r'^\s*(?:/|per\s+)(?:usd|idr|eur|sgd|jpy|gbp|aud|myr|dolar|dollar|gram|gr|kg|liter|ltr|lembar|saham|km|m2|unit|pcs|orang|pax)\b|'
     r'^[.,][0-9]',
     caseSensitive: false,
   );
 
   /// Evaluates a [RawInput] into [ParseSuccess], [ParseIgnored], or [ParseFailed].
-  ///
-  /// When [customRules] are supplied, enabled rules (sorted by descending
-  /// priority) are evaluated immediately after strict OTP/news/pending/promo
-  /// filtering and before built-in fallback templates.
-  ///
-  /// When [ownerProfile] is configured, structured Sender/Recipient fields are
-  /// evaluated against the owner's primary name and aliases to classify
-  /// incoming recipient transfers as `income` and ignore self-transfers between
-  /// the user's own accounts.
   ParseOutcome parse(
     RawInput input, {
     List<CustomParserRule> customRules = const [],
     OwnerProfile ownerProfile = OwnerProfile.empty,
+    String defaultCurrency = CurrencyRegistry.defaultCode,
   }) {
     final text = input.rawText.trim();
     if (text.isEmpty) {
@@ -394,7 +427,12 @@ class TransactionParser {
 
     // 2b. User-defined custom parser rules (highest priority first).
     if (customRules.isNotEmpty) {
-      final customOutcome = _tryCustomRules(input, text, customRules);
+      final customOutcome = _tryCustomRules(
+        input,
+        text,
+        customRules,
+        defaultCurrency: defaultCurrency,
+      );
       if (customOutcome != null) {
         return _applyOwnerRules(
           outcome: customOutcome,
@@ -412,7 +450,7 @@ class TransactionParser {
 
     // 3b. Channel-aware confirmed-transaction gate:
     // - Email & Notification MUST contain a confirmed transaction verb/marker
-    //   so random mentions of `Rp ...` in articles or notices are ignored.
+    //   so random mentions of `Rp ...` or `$ ...` in articles or notices are ignored.
     // - OCR / Shortcuts accept concise receipt markers (`Total`, `Subtotal`, `QRIS`, etc.).
     final isReceiptCapture =
         input.captureMethod == CaptureMethod.ocrShare ||
@@ -424,8 +462,12 @@ class TransactionParser {
     }
 
     final normalizedSource = normalizeSourceApp(input.sourceApp, text);
-    final amount = extractAmountIdr(text);
-    if (amount == null || amount <= 0) {
+    final extracted = extractAmountWithCurrency(
+      text,
+      defaultCurrency: defaultCurrency,
+      sourceApp: normalizedSource,
+    );
+    if (extracted == null || extracted.amount <= 0) {
       final reason = input.captureMethod == CaptureMethod.ocrShare
           ? "Couldn't read amount"
           : 'Amount not found';
@@ -454,13 +496,17 @@ class TransactionParser {
 
     final baseOutcome = ParseSuccess(
       ParsedTransaction(
-        amount: amount,
+        amount: extracted.amount,
+        currency: extracted.currency,
         type: type,
         merchant: merchant,
         sourceApp: normalizedSource,
         timestamp: input.timestamp,
         confidence: templateMatch.templateName != null ? 0.95 : 0.78,
-        matchedTemplate: templateMatch.templateName ?? 'generic_idr',
+        matchedTemplate: templateMatch.templateName ??
+            (extracted.currency == 'IDR'
+                ? 'generic_idr'
+                : 'generic_${extracted.currency.toLowerCase()}'),
       ),
     );
 
@@ -529,6 +575,7 @@ class TransactionParser {
     return ParseSuccess(
       ParsedTransaction(
         amount: tx.amount,
+        currency: tx.currency,
         type: TransactionType.income,
         merchant: resolvedMerchant,
         sourceApp: tx.sourceApp,
@@ -710,8 +757,9 @@ class TransactionParser {
   ParseSuccess? _tryCustomRules(
     RawInput input,
     String text,
-    List<CustomParserRule> customRules,
-  ) {
+    List<CustomParserRule> customRules, {
+    String defaultCurrency = CurrencyRegistry.defaultCode,
+  }) {
     final ordered = customRules.where((r) => r.enabled).toList()
       ..sort((a, b) => b.priority.compareTo(a.priority));
 
@@ -743,14 +791,42 @@ class TransactionParser {
         amountRaw = match.group(1);
       }
 
-      final amount = (amountRaw != null && amountRaw.trim().isNotEmpty)
-          ? normalizeIdrAmount(amountRaw)
-          : extractAmountIdr(text);
-      if (amount == null || amount <= 0) continue;
-
       final resolvedSource = rule.sourceApp.trim().isNotEmpty
           ? rule.sourceApp.trim()
           : normalizeSourceApp(input.sourceApp, text);
+      final ruleDefaultCurr = rule.defaultCurrency ??
+          (_indonesianBankSources.contains(resolvedSource)
+              ? 'IDR'
+              : defaultCurrency);
+
+      int? amount;
+      String currency = CurrencyRegistry.normalizeCode(ruleDefaultCurr);
+      if (amountRaw != null && amountRaw.trim().isNotEmpty) {
+        final fromToken = extractAmountWithCurrency(
+          amountRaw,
+          defaultCurrency: currency,
+          sourceApp: resolvedSource,
+          fullContextText: text,
+        );
+        if (fromToken != null) {
+          amount = fromToken.amount;
+          currency = fromToken.currency;
+        } else {
+          amount = normalizeAmount(amountRaw, currency);
+        }
+      } else {
+        final extracted = extractAmountWithCurrency(
+          text,
+          defaultCurrency: currency,
+          sourceApp: resolvedSource,
+        );
+        if (extracted != null) {
+          amount = extracted.amount;
+          currency = extracted.currency;
+        }
+      }
+      if (amount == null || amount <= 0) continue;
+
       final type = rule.forcedType ?? detectType(text);
 
       String? merchantRaw;
@@ -768,6 +844,7 @@ class TransactionParser {
       return ParseSuccess(
         ParsedTransaction(
           amount: amount,
+          currency: currency,
           type: type,
           merchant: merchant,
           sourceApp: resolvedSource,
@@ -780,10 +857,203 @@ class TransactionParser {
     return null;
   }
 
+  /// Extracts the primary integer minor-unit amount and resolved ISO-4217 currency
+  /// from [text], supporting Indonesian Rupiah and international currencies while
+  /// rejecting balance figures, promo qualifiers, and FX-rate/scale mentions.
+  ({int amount, String currency})? extractAmountWithCurrency(
+    String text, {
+    String defaultCurrency = CurrencyRegistry.defaultCode,
+    String sourceApp = '',
+    String? fullContextText,
+  }) {
+    final contextText = fullContextText ?? text;
+    final candidates = <({
+      int start,
+      int end,
+      String symbolToken,
+      String rawNumber,
+    })>[];
+
+    for (final m in _multiCurrencyPrefixRegex.allMatches(text)) {
+      candidates.add((
+        start: m.start,
+        end: m.end,
+        symbolToken: m.group(1)!,
+        rawNumber: m.group(2)!,
+      ));
+    }
+    for (final m in _multiCurrencySuffixRegex.allMatches(text)) {
+      // Skip if this numeric span overlaps an already-matched prefix form (e.g. `Rp 50.000 IDR`).
+      final overlapsPrefix = candidates.any(
+        (c) => m.start < c.end && m.end > c.start,
+      );
+      if (overlapsPrefix) continue;
+      candidates.add((
+        start: m.start,
+        end: m.end,
+        symbolToken: m.group(2)!,
+        rawNumber: m.group(1)!,
+      ));
+    }
+
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) => a.start.compareTo(b.start));
+
+    for (final cand in candidates) {
+      final beforeStart = (cand.start - 36).clamp(0, cand.start);
+      final preceding = text.substring(beforeStart, cand.start);
+      if (_balanceContextRegex.hasMatch(preceding) ||
+          _nonTxAmountPrefixRegex.hasMatch(preceding)) {
+        continue;
+      }
+      final afterEnd = (cand.end + 28).clamp(cand.end, text.length);
+      final following = text.substring(cand.end, afterEnd);
+      if (_newsScaleOrRateSuffixRegex.hasMatch(following)) {
+        continue;
+      }
+
+      final currency = resolveCurrencyToken(
+        cand.symbolToken,
+        contextText: contextText,
+        defaultCurrency: defaultCurrency,
+        sourceApp: sourceApp,
+      );
+      final parsed = normalizeAmount(cand.rawNumber, currency);
+      if (parsed != null && parsed > 0) {
+        return (amount: parsed, currency: currency);
+      }
+    }
+
+    return null;
+  }
+
+  /// Resolves a currency symbol or ISO code using Smart Context rules:
+  /// - Explicit codes/symbols (`Rp`, `IDR`, `US$`, `S$`, `RM`, `€`, `£`, `A$`, etc.) map directly.
+  /// - Unqualified `$` checks explicit dollar ISO hints in text/source, then active Base Currency
+  ///   when it is a dollar currency (`SGD`/`AUD`/`CAD`/`HKD`/`TWD`/`NZD`/`MXN`), else defaults `USD`.
+  /// - Unqualified `¥` checks `CNY`/`RMB` hints or active Base Currency `CNY`, else defaults `JPY`.
+  static String resolveCurrencyToken(
+    String rawToken, {
+    String contextText = '',
+    String defaultCurrency = CurrencyRegistry.defaultCode,
+    String sourceApp = '',
+  }) {
+    final token = rawToken.trim().toUpperCase().replaceAll('.', '');
+    switch (token) {
+      case 'RP':
+      case 'IDR':
+        return 'IDR';
+      case r'US$':
+      case 'USD':
+        return 'USD';
+      case r'S$':
+      case 'SGD':
+        return 'SGD';
+      case 'RM':
+      case 'MYR':
+        return 'MYR';
+      case '€':
+      case 'EUR':
+        return 'EUR';
+      case '£':
+      case 'GBP':
+        return 'GBP';
+      case 'JPY':
+        return 'JPY';
+      case r'A$':
+      case 'AUD':
+        return 'AUD';
+      case '฿':
+      case 'THB':
+        return 'THB';
+      case '₩':
+      case 'KRW':
+        return 'KRW';
+      case 'CN¥':
+      case 'CNY':
+      case 'RMB':
+        return 'CNY';
+      case r'HK$':
+      case 'HKD':
+        return 'HKD';
+      case r'NT$':
+      case 'TWD':
+        return 'TWD';
+      case '₱':
+      case 'PHP':
+        return 'PHP';
+      case '₫':
+      case 'VND':
+        return 'VND';
+      case r'C$':
+      case 'CAD':
+        return 'CAD';
+      case 'CHF':
+        return 'CHF';
+      case r'NZ$':
+      case 'NZD':
+        return 'NZD';
+      case '₹':
+      case 'INR':
+        return 'INR';
+      case 'AED':
+        return 'AED';
+      case 'SAR':
+        return 'SAR';
+      case '₺':
+      case 'TRY':
+        return 'TRY';
+      case r'R$':
+      case 'BRL':
+        return 'BRL';
+      case r'MX$':
+      case 'MXN':
+        return 'MXN';
+      case r'$':
+        final combined = '$sourceApp $contextText';
+        final explicitDollar = RegExp(
+          r'\b(SGD|AUD|CAD|HKD|TWD|NZD|MXN|USD)\b',
+          caseSensitive: false,
+        ).firstMatch(combined);
+        if (explicitDollar != null) {
+          return explicitDollar.group(1)!.toUpperCase();
+        }
+        final lower = combined.toLowerCase();
+        if (lower.contains('singapore') ||
+            RegExp(r'\b(dbs|ocbc|uob|paynow|nets)\b').hasMatch(lower)) {
+          return 'SGD';
+        }
+        final baseSpec = CurrencyRegistry.of(defaultCurrency);
+        if (baseSpec.isDollarCurrency) {
+          return baseSpec.code;
+        }
+        return 'USD';
+      case '¥':
+        final combined = '$sourceApp $contextText';
+        if (RegExp(r'\b(CNY|RMB|ALIPAY|WECHAT\s*PAY)\b', caseSensitive: false)
+            .hasMatch(combined)) {
+          return 'CNY';
+        }
+        if (CurrencyRegistry.normalizeCode(defaultCurrency) == 'CNY') {
+          return 'CNY';
+        }
+        return 'JPY';
+      default:
+        return CurrencyRegistry.normalizeCode(defaultCurrency);
+    }
+  }
+
+  /// Normalizes a formatted amount string into integer minor units for [currencyCode].
+  static int? normalizeAmount(String rawNumber, String currencyCode) {
+    final norm = CurrencyRegistry.normalizeCode(currencyCode);
+    if (norm == 'IDR') {
+      return normalizeIdrAmount(rawNumber);
+    }
+    return MoneyFormatter.parseInputToMinor(rawNumber, norm);
+  }
+
   /// Extracts the primary integer IDR amount from [text], ignoring trailing
-  /// account balance figures (`Sisa saldo Rp ...`), illustrative promo/news
-  /// prefixes (`minimal Rp ...`), and news scale/rate amounts (`Rp 1,5 juta`,
-  /// `Rp 271 triliun`, `Rp 16.200/USD`).
+  /// account balance figures, promo qualifiers, and news scale/FX rate mentions.
   int? extractAmountIdr(String text) {
     final matches = _currencyAmountRegex.allMatches(text).toList();
     if (matches.isEmpty) return null;
@@ -1109,13 +1379,17 @@ class TransactionParser {
         r'(?:merchant|toko|penerima|tujuan)\s*[:\-]\s*([A-Za-z0-9 &\-.]+?)(?=\s*//|[,\n|(]|$)',
         caseSensitive: false,
       ),
+      RegExp(
+        r'\breceipt\s+from\s+([A-Za-z0-9 &\-.]+?)(?=\s+(?:for|on|total|amount|usd|sgd|eur|gbp|jpy|myr|rp|idr)\b|[,\n(|:]|$)',
+        caseSensitive: false,
+      ),
       if (type == TransactionType.income)
         RegExp(
-          r'\bdari\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|berhasil|sukses)\b|\s*\(|[.,\n]|$)',
+          r'\b(?:dari|from)\s+([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|rp|idr|usd|sgd|eur|gbp|jpy|myr|berhasil|sukses|for|on)\b|\s*\(|[.,\n]|$)',
           caseSensitive: false,
         ),
       RegExp(
-        r'\b(?:di|ke|at|to)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|via|pakai|berhasil|sukses|rp|idr)\b|\s*//|[.,\n(]|$)',
+        r'\b(?:di|ke|at|to)\s+(?:qris\s+)?([A-Za-z0-9 &\-/.]+?)(?=\s+(?:sebesar|via|pakai|berhasil|sukses|rp|idr|usd|sgd|eur|gbp|jpy|myr|using|with|on)\b|\s*//|[.,\n($€£¥]|$)',
         caseSensitive: false,
       ),
     ];

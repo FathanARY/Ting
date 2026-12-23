@@ -1,3 +1,4 @@
+import '../models/currency.dart';
 import '../models/domain_enums.dart';
 
 /// Pure-Dart view of a subscription row for deterministic matching,
@@ -10,6 +11,7 @@ class SubscriptionSpec {
     required this.billingCycle,
     required this.nextBillingDateMs,
     required this.reminderDaysBefore,
+    this.currency = CurrencyRegistry.defaultCode,
     this.matchKeyword,
     this.categoryId,
     this.isActive = true,
@@ -19,6 +21,7 @@ class SubscriptionSpec {
   final String id;
   final String name;
   final int amount;
+  final String currency;
   final BillingCycle billingCycle;
   final int nextBillingDateMs;
   final int reminderDaysBefore;
@@ -50,9 +53,9 @@ class SubscriptionMatcher {
   /// Maximum billing-date drift allowed when auto-matching an incoming charge.
   static const int matchDateToleranceDays = 5;
 
-  /// Normalizes any subscription billing cycle to whole-integer monthly IDR
+  /// Normalizes any subscription billing cycle to integer minor units per month
   /// (yearly = amount / 12, weekly = amount * 4.33, monthly = amount).
-  static int monthlyNormalizedIdr(int amount, BillingCycle cycle) {
+  static int monthlyNormalizedAmount(int amount, BillingCycle cycle) {
     if (amount <= 0) return 0;
     return switch (cycle) {
       BillingCycle.monthly => amount,
@@ -61,15 +64,36 @@ class SubscriptionMatcher {
     };
   }
 
-  /// Sums monthly normalized fixed cost across active subscriptions only.
-  static int totalMonthlyFixedCost(Iterable<SubscriptionSpec> subs) {
+  /// Legacy alias for [monthlyNormalizedAmount].
+  static int monthlyNormalizedIdr(int amount, BillingCycle cycle) =>
+      monthlyNormalizedAmount(amount, cycle);
+
+  /// Sums monthly normalized fixed cost across active subscriptions converted
+  /// into [targetCurrency] via [fxRates].
+  static int totalMonthlyFixedCostInCurrency(
+    Iterable<SubscriptionSpec> subs, {
+    required String targetCurrency,
+    FxRateTable fxRates = FxRateTable.bundled,
+  }) {
     var total = 0;
     for (final s in subs) {
       if (!s.isActive) continue;
-      total += monthlyNormalizedIdr(s.amount, s.billingCycle);
+      final monthlyOwn = monthlyNormalizedAmount(s.amount, s.billingCycle);
+      total += fxRates.convertMinor(
+        amountMinor: monthlyOwn,
+        fromCurrency: s.currency,
+        toCurrency: targetCurrency,
+      );
     }
     return total;
   }
+
+  /// Sums monthly normalized fixed cost across active subscriptions (defaults to IDR).
+  static int totalMonthlyFixedCost(Iterable<SubscriptionSpec> subs) =>
+      totalMonthlyFixedCostInCurrency(
+        subs,
+        targetCurrency: CurrencyRegistry.defaultCode,
+      );
 
   /// Advances a local billing date by exactly one cycle while clamping
   /// month-end dates cleanly (e.g., Jan 31 -> Feb 28/29, leap Feb 29 -> Feb 28).
@@ -144,7 +168,7 @@ class SubscriptionMatcher {
   /// per PRD Section 5.4:
   ///  - Expense only
   ///  - Keyword (or name) match against merchant + rawText
-  ///  - Amount within ±10% tolerance (integer arithmetic)
+  ///  - Amount within ±10% tolerance (integer arithmetic; converts cross-currency via [fxRates])
   ///  - Transaction date within ±5 calendar days of `nextBillingDate`
   SubscriptionSpec? findMatch({
     required int amount,
@@ -153,11 +177,14 @@ class SubscriptionMatcher {
     required String rawText,
     required DateTime timestamp,
     required List<SubscriptionSpec> activeSubscriptions,
+    String currency = CurrencyRegistry.defaultCode,
+    FxRateTable fxRates = FxRateTable.bundled,
   }) {
     if (type != TransactionType.expense || amount <= 0) return null;
 
     final haystack = '${merchant.trim()} ${rawText.trim()}'.toLowerCase();
     if (haystack.trim().isEmpty) return null;
+    final txCurr = CurrencyRegistry.normalizeCode(currency);
 
     SubscriptionSpec? best;
     var bestDayDiff = 9999;
@@ -169,8 +196,17 @@ class SubscriptionMatcher {
       final keyword = _effectiveKeyword(sub);
       if (keyword.isEmpty || !haystack.contains(keyword)) continue;
 
+      final subCurr = CurrencyRegistry.normalizeCode(sub.currency);
+      final comparableTxAmount = txCurr == subCurr
+          ? amount
+          : fxRates.convertMinor(
+              amountMinor: amount,
+              fromCurrency: txCurr,
+              toCurrency: subCurr,
+            );
+
       // Exact integer ±10% tolerance: |tx - sub| * 10 <= sub
-      final amountDiff = (amount - sub.amount).abs();
+      final amountDiff = (comparableTxAmount - sub.amount).abs();
       if (amountDiff * 10 > sub.amount) continue;
 
       final dueLocal = DateTime.fromMillisecondsSinceEpoch(

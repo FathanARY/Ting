@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../models/currency.dart';
 import '../models/domain_enums.dart';
 import 'transaction_parser.dart';
 
@@ -15,9 +16,11 @@ class StatementColumnMapping {
     this.debitCol,
     this.creditCol,
     this.typeCol,
+    this.currencyCol,
     this.sourceCol,
     this.noteCol,
     this.detectedBank = 'Unknown',
+    this.detectedCurrency = CurrencyRegistry.defaultCode,
   });
 
   final int headerRowIndex;
@@ -27,9 +30,11 @@ class StatementColumnMapping {
   final int? debitCol;
   final int? creditCol;
   final int? typeCol;
+  final int? currencyCol;
   final int? sourceCol;
   final int? noteCol;
   final String detectedBank;
+  final String detectedCurrency;
 
   bool get hasAmountSource =>
       amountCol != null || debitCol != null || creditCol != null;
@@ -48,11 +53,14 @@ class StatementColumnMapping {
     bool clearCreditCol = false,
     int? typeCol,
     bool clearTypeCol = false,
+    int? currencyCol,
+    bool clearCurrencyCol = false,
     int? sourceCol,
     bool clearSourceCol = false,
     int? noteCol,
     bool clearNoteCol = false,
     String? detectedBank,
+    String? detectedCurrency,
   }) {
     return StatementColumnMapping(
       headerRowIndex: headerRowIndex ?? this.headerRowIndex,
@@ -62,9 +70,11 @@ class StatementColumnMapping {
       debitCol: clearDebitCol ? null : (debitCol ?? this.debitCol),
       creditCol: clearCreditCol ? null : (creditCol ?? this.creditCol),
       typeCol: clearTypeCol ? null : (typeCol ?? this.typeCol),
+      currencyCol: clearCurrencyCol ? null : (currencyCol ?? this.currencyCol),
       sourceCol: clearSourceCol ? null : (sourceCol ?? this.sourceCol),
       noteCol: clearNoteCol ? null : (noteCol ?? this.noteCol),
       detectedBank: detectedBank ?? this.detectedBank,
+      detectedCurrency: detectedCurrency ?? this.detectedCurrency,
     );
   }
 }
@@ -79,13 +89,15 @@ class StatementDraftRow {
     required this.merchant,
     required this.sourceApp,
     required this.rawLine,
+    this.currency = CurrencyRegistry.defaultCode,
     this.note,
   });
 
   final DateTime timestamp;
 
-  /// Whole-integer Rupiah (`int`, strictly > 0; never floating-point).
+  /// Integer minor units for [currency] (`int`, strictly > 0; never floating-point).
   final int amount;
+  final String currency;
   final TransactionType type;
   final String merchant;
   final String sourceApp;
@@ -97,6 +109,7 @@ class StatementParseResult {
   const StatementParseResult({
     required this.rows,
     required this.detectedBank,
+    this.detectedCurrency = CurrencyRegistry.defaultCode,
     this.headers = const [],
     this.table = const [],
     this.mapping,
@@ -105,6 +118,7 @@ class StatementParseResult {
 
   final List<StatementDraftRow> rows;
   final String detectedBank;
+  final String detectedCurrency;
   final List<String> headers;
   final List<List<String>> table;
   final StatementColumnMapping? mapping;
@@ -592,13 +606,20 @@ class StatementParser {
     List<List<String>> table, {
     StatementColumnMapping? overrideMapping,
     String? sourceBankOverride,
+    String? currencyOverride,
+    String defaultCurrency = CurrencyRegistry.defaultCode,
     int? fallbackYear,
   }) {
     if (table.isEmpty) {
-      return const StatementParseResult(rows: [], detectedBank: 'Unknown');
+      return StatementParseResult(
+        rows: const [],
+        detectedBank: 'Unknown',
+        detectedCurrency: CurrencyRegistry.normalizeCode(defaultCurrency),
+      );
     }
 
-    final mapping = overrideMapping ?? detectColumnMapping(table);
+    final mapping = overrideMapping ??
+        detectColumnMapping(table, defaultCurrency: defaultCurrency);
     final headerRow = mapping.headerRowIndex >= 0 &&
             mapping.headerRowIndex < table.length
         ? table[mapping.headerRowIndex]
@@ -616,6 +637,11 @@ class StatementParser {
             sourceBankOverride != 'Auto')
         ? sourceBankOverride.trim()
         : mapping.detectedBank;
+    final effectiveStatementCurrency = (currencyOverride != null &&
+            currencyOverride.trim().isNotEmpty &&
+            currencyOverride != 'Auto')
+        ? CurrencyRegistry.normalizeCode(currencyOverride)
+        : mapping.detectedCurrency;
 
     final drafts = <StatementDraftRow>[];
     var skipped = 0;
@@ -645,13 +671,17 @@ class StatementParser {
         row: row,
         mapping: mapping,
         description: cellAt(mapping.merchantCol),
+        statementCurrency: effectiveStatementCurrency,
+        forceStatementCurrency: currencyOverride != null &&
+            currencyOverride.trim().isNotEmpty &&
+            currencyOverride != 'Auto',
       );
       if (amountAndType == null) {
         skipped++;
         continue;
       }
 
-      final (amount, type) = amountAndType;
+      final (amount, type, rowCurrency) = amountAndType;
       final rowSource = cellAt(mapping.sourceCol);
       final effectiveSource = rowSource.isNotEmpty
           ? rowSource
@@ -667,6 +697,7 @@ class StatementParser {
         StatementDraftRow(
           timestamp: parsedDate,
           amount: amount,
+          currency: rowCurrency,
           type: type,
           merchant: merchant,
           sourceApp: effectiveSource,
@@ -679,6 +710,7 @@ class StatementParser {
     return StatementParseResult(
       rows: drafts,
       detectedBank: bankName,
+      detectedCurrency: effectiveStatementCurrency,
       headers: headerRow,
       table: table,
       mapping: mapping,
@@ -686,9 +718,16 @@ class StatementParser {
     );
   }
 
-  StatementColumnMapping detectColumnMapping(List<List<String>> table) {
-    final fullBanner = table.take(12).map((r) => r.join(' ')).join(' ');
+  StatementColumnMapping detectColumnMapping(
+    List<List<String>> table, {
+    String defaultCurrency = CurrencyRegistry.defaultCode,
+  }) {
+    final fullBanner = table.take(12).map((r) => r.join(' ')).join('\n');
     final detectedBank = inferBankFromText(fullBanner);
+    final detectedCurrency = inferCurrencyFromText(
+      fullBanner,
+      fallback: detectedBank != 'Unknown' ? 'IDR' : defaultCurrency,
+    );
 
     var bestHeaderIdx = 0;
     var bestScore = -1;
@@ -702,9 +741,11 @@ class StatementParser {
       int? dateCol;
       int? merchantCol;
       int? amountCol;
+      bool amountColWasExact = false;
       int? debitCol;
       int? creditCol;
       int? typeCol;
+      int? currencyCol;
       int? sourceCol;
       int? noteCol;
       var score = 0;
@@ -724,6 +765,15 @@ class StatementParser {
             ])) {
           dateCol = c;
           score += 3;
+        } else if (currencyCol == null &&
+            _matchesAnyHeader(h, const [
+              'currency',
+              'mata uang',
+              'ccy',
+              'curr',
+            ])) {
+          currencyCol = c;
+          score += 2;
         } else if (debitCol == null &&
             _matchesAnyHeader(h, const [
               'debit',
@@ -753,7 +803,7 @@ class StatementParser {
             !h.contains('debet')) {
           creditCol = c;
           score += 3;
-        } else if (amountCol == null &&
+        } else if ((amountCol == null || !amountColWasExact) &&
             _matchesAnyHeader(h, const [
               'amount',
               'jumlah',
@@ -764,8 +814,12 @@ class StatementParser {
             ]) &&
             !h.contains('saldo') &&
             !h.contains('balance')) {
-          amountCol = c;
-          score += 3;
+          final isExact = h == 'amount' || h == 'jumlah' || h == 'nominal';
+          if (amountCol == null) score += 3;
+          if (amountCol == null || isExact) {
+            amountCol = c;
+            amountColWasExact = isExact;
+          }
         } else if (typeCol == null &&
             _matchesAnyHeader(h, const [
               'type',
@@ -829,9 +883,11 @@ class StatementParser {
           debitCol: debitCol,
           creditCol: creditCol,
           typeCol: typeCol,
+          currencyCol: currencyCol,
           sourceCol: sourceCol,
           noteCol: noteCol,
           detectedBank: detectedBank,
+          detectedCurrency: detectedCurrency,
         );
       }
     }
@@ -846,6 +902,7 @@ class StatementParser {
       merchantCol: colCount > 1 ? 1 : null,
       amountCol: colCount > 2 ? 2 : null,
       detectedBank: detectedBank,
+      detectedCurrency: detectedCurrency,
     );
   }
 
@@ -858,32 +915,50 @@ class StatementParser {
     return false;
   }
 
-  (int, TransactionType)? _extractRowAmountAndType({
+  (int, TransactionType, String)? _extractRowAmountAndType({
     required List<String> row,
     required StatementColumnMapping mapping,
     required String description,
+    required String statementCurrency,
+    required bool forceStatementCurrency,
   }) {
     String cellAt(int? idx) =>
         (idx != null && idx >= 0 && idx < row.length) ? row[idx].trim() : '';
+
+    String resolveRowCurrency(String rawAmountCell) {
+      if (forceStatementCurrency) return statementCurrency;
+      final explicitCol = cellAt(mapping.currencyCol);
+      if (explicitCol.isNotEmpty && CurrencyRegistry.isSupported(explicitCol)) {
+        return CurrencyRegistry.normalizeCode(explicitCol);
+      }
+      final cellDetected = _detectCurrencySymbolInCell(
+        rawAmountCell,
+        fallback: statementCurrency,
+      );
+      return cellDetected;
+    }
 
     // 1. Separate Debit & Credit columns (e.g., Mandiri, BRI, BNI, Jago exports).
     if (mapping.debitCol != null || mapping.creditCol != null) {
       final debitRaw = cellAt(mapping.debitCol);
       final creditRaw = cellAt(mapping.creditCol);
-      final debitAmt = _parseStatementAmount(debitRaw);
-      final creditAmt = _parseStatementAmount(creditRaw);
+      final debitCurr = resolveRowCurrency(debitRaw);
+      final creditCurr = resolveRowCurrency(creditRaw);
+      final debitAmt = _parseStatementAmount(debitRaw, currency: debitCurr);
+      final creditAmt = _parseStatementAmount(creditRaw, currency: creditCurr);
       if (debitAmt != null && debitAmt > 0 && (creditAmt == null || creditAmt == 0)) {
-        return (debitAmt, TransactionType.expense);
+        return (debitAmt, TransactionType.expense, debitCurr);
       }
       if (creditAmt != null && creditAmt > 0 && (debitAmt == null || debitAmt == 0)) {
-        return (creditAmt, TransactionType.income);
+        return (creditAmt, TransactionType.income, creditCurr);
       }
     }
 
     // 2. Single Amount column (with sign, DB/CR suffix, or dedicated Type column).
     final amountRaw = cellAt(mapping.amountCol);
     if (amountRaw.isEmpty) return null;
-    final amount = _parseStatementAmount(amountRaw);
+    final rowCurrency = resolveRowCurrency(amountRaw);
+    final amount = _parseStatementAmount(amountRaw, currency: rowCurrency);
     if (amount == null || amount <= 0) return null;
 
     final typeRaw = cellAt(mapping.typeCol).toLowerCase();
@@ -921,7 +996,7 @@ class StatementParser {
       }
     }
 
-    return (amount, resolvedType);
+    return (amount, resolvedType, rowCurrency);
   }
 
   // ---------------------------------------------------------------------------
@@ -931,11 +1006,17 @@ class StatementParser {
   StatementParseResult parsePdfPages(
     List<String> pages, {
     String? sourceBankOverride,
+    String? currencyOverride,
+    String defaultCurrency = CurrencyRegistry.defaultCode,
     int? fallbackYear,
   }) {
     final fullText = pages.join('\n');
     if (fullText.trim().isEmpty) {
-      return const StatementParseResult(rows: [], detectedBank: 'Unknown');
+      return StatementParseResult(
+        rows: const [],
+        detectedBank: 'Unknown',
+        detectedCurrency: CurrencyRegistry.normalizeCode(defaultCurrency),
+      );
     }
 
     final detectedBank = (sourceBankOverride != null &&
@@ -943,6 +1024,17 @@ class StatementParser {
             sourceBankOverride != 'Auto')
         ? sourceBankOverride.trim()
         : inferBankFromText(fullText);
+    final detectedCurrency = (currencyOverride != null &&
+            currencyOverride.trim().isNotEmpty &&
+            currencyOverride != 'Auto')
+        ? CurrencyRegistry.normalizeCode(currencyOverride)
+        : inferCurrencyFromText(
+            fullText,
+            fallback: detectedBank != 'Unknown' ? 'IDR' : defaultCurrency,
+          );
+    final forceStatementCurrency = currencyOverride != null &&
+        currencyOverride.trim().isNotEmpty &&
+        currencyOverride != 'Auto';
     final inferredYear =
         _inferYearFromText(fullText) ?? fallbackYear ?? DateTime.now().year;
 
@@ -1005,7 +1097,7 @@ class StatementParser {
 
     // Extract amount, direction, and merchant from each logical PDF transaction record.
     final amountTokenRegex = RegExp(
-      r'([+-]?\s*(?:Rp\.?|IDR)?\s*(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d+(?:[.,]\d{2})))(?:\s*(DB|CR|D|K))?(?!\d)',
+      r'([+-]?\s*(?:Rp\.?|IDR|US\$|USD|S\$|SGD|A\$|AUD|C\$|CAD|HK\$|HKD|NT\$|TWD|NZ\$|NZD|RM|MYR|EUR|GBP|JPY|THB|KRW|CNY|PHP|VND|CHF|INR|AED|SAR|\$|€|£|¥|฿|₩|₱|₫)?\s*(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d+(?:[.,]\d{2})))(?:\s*(DB|CR|D|K))?(?!\d)',
       caseSensitive: false,
     );
 
@@ -1030,11 +1122,19 @@ class StatementParser {
         // Exclude pure 4-digit years like "2026" or short branch codes like "0000"
         // unless accompanied by separator/currency/DB/CR.
         final hasSep = rawNum.contains('.') || rawNum.contains(',');
-        final hasCurrency = RegExp(r'rp|idr', caseSensitive: false).hasMatch(rawNum);
+        final hasCurrency = _currencyPrefixInCellRegex.hasMatch(rawNum);
         final hasFlag = (m.group(2) ?? '').isNotEmpty;
         if (!hasSep && !hasCurrency && !hasFlag) return false;
-        final val = _parseStatementAmount(rawNum);
-        return val != null && val >= 100;
+        final tokenCurrency = forceStatementCurrency
+            ? detectedCurrency
+            : _detectCurrencySymbolInCell(rawNum, fallback: detectedCurrency);
+        final val = _parseStatementAmount(rawNum, currency: tokenCurrency);
+        final minValid = (tokenCurrency == 'IDR' ||
+                tokenCurrency == 'VND' ||
+                tokenCurrency == 'KRW')
+            ? 100
+            : 1;
+        return val != null && val >= minValid;
       }).toList();
 
       if (matches.isEmpty) {
@@ -1054,7 +1154,11 @@ class StatementParser {
         // and pick the non-zero transaction figure before the final running balance.
         final nonTrailing = matches.sublist(0, matches.length - 1);
         final nonZero = nonTrailing.where((m) {
-          final v = _parseStatementAmount(m.group(1) ?? '');
+          final rawToken = m.group(1) ?? '';
+          final c = forceStatementCurrency
+              ? detectedCurrency
+              : _detectCurrencySymbolInCell(rawToken, fallback: detectedCurrency);
+          final v = _parseStatementAmount(rawToken, currency: c);
           return v != null && v > 0;
         }).toList();
         chosen = nonZero.isNotEmpty ? nonZero.first : matches.first;
@@ -1062,7 +1166,10 @@ class StatementParser {
 
       final chosenRaw = (chosen.group(1) ?? '').trim();
       final chosenFlag = (chosen.group(2) ?? '').trim().toUpperCase();
-      final amount = _parseStatementAmount(chosenRaw);
+      final rowCurrency = forceStatementCurrency
+          ? detectedCurrency
+          : _detectCurrencySymbolInCell(chosenRaw, fallback: detectedCurrency);
+      final amount = _parseStatementAmount(chosenRaw, currency: rowCurrency);
       if (amount == null || amount <= 0) {
         skipped++;
         continue;
@@ -1098,6 +1205,7 @@ class StatementParser {
         StatementDraftRow(
           timestamp: date,
           amount: amount,
+          currency: rowCurrency,
           type: type,
           merchant: merchant,
           sourceApp: effectiveSource,
@@ -1109,6 +1217,7 @@ class StatementParser {
     return StatementParseResult(
       rows: drafts,
       detectedBank: detectedBank,
+      detectedCurrency: detectedCurrency,
       skippedRows: skipped,
     );
   }
@@ -1116,6 +1225,53 @@ class StatementParser {
   // ---------------------------------------------------------------------------
   // Shared Helpers (Pure Dart)
   // ---------------------------------------------------------------------------
+
+  static final RegExp _currencyPrefixInCellRegex = RegExp(
+    r'(Rp\.?|IDR|US\$|USD|S\$|SGD|A\$|AUD|C\$|CAD|HK\$|HKD|NT\$|TWD|NZ\$|NZD|'
+    r'MX\$|MXN|CN¥|CNY|RMB|RM|MYR|EUR|GBP|JPY|THB|KRW|PHP|VND|CHF|INR|AED|SAR|'
+    r'TRY|BRL|R\$|\$|€|£|¥|฿|₩|₱|₫|₹|₺)',
+    caseSensitive: false,
+  );
+
+  static String _detectCurrencySymbolInCell(
+    String rawCell, {
+    required String fallback,
+  }) {
+    final m = _currencyPrefixInCellRegex.firstMatch(rawCell);
+    if (m == null) return CurrencyRegistry.normalizeCode(fallback);
+    return TransactionParser.resolveCurrencyToken(
+      m.group(1)!,
+      contextText: rawCell,
+      defaultCurrency: fallback,
+    );
+  }
+
+  /// Infers statement currency from banner headers (`Kode Mata Uang : USD`,
+  /// `Currency: SGD`, `Amount (EUR)`) or dominant currency markers.
+  static String inferCurrencyFromText(
+    String text, {
+    String fallback = CurrencyRegistry.defaultCode,
+  }) {
+    final explicitHeader = RegExp(
+      r'(?:kode\s+mata\s+uang|mata\s+uang|account\s+currency|statement\s+currency|currency)\s*[:\-]?\s*([A-Z]{3})\b',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (explicitHeader != null) {
+      final code = explicitHeader.group(1)!.toUpperCase();
+      if (CurrencyRegistry.isSupported(code)) return code;
+    }
+
+    final amountHeader = RegExp(
+      r'\b(?:amount|jumlah|nominal)\s*\(\s*([A-Z]{3})\s*\)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (amountHeader != null) {
+      final code = amountHeader.group(1)!.toUpperCase();
+      if (CurrencyRegistry.isSupported(code)) return code;
+    }
+
+    return CurrencyRegistry.normalizeCode(fallback);
+  }
 
   static bool _isSummaryOrHeaderRow(String lower) {
     for (final kw in _summaryRowKeywords) {
@@ -1138,12 +1294,18 @@ class StatementParser {
     return false;
   }
 
-  static int? _parseStatementAmount(String raw) {
+  static int? _parseStatementAmount(
+    String raw, {
+    String currency = CurrencyRegistry.defaultCode,
+  }) {
     var clean = raw.trim();
     if (clean.isEmpty) return null;
     clean = clean
-        .replaceAll(RegExp(r'\b(DB|CR|DEBIT|DEBET|KREDIT|CREDIT|IDR)\b', caseSensitive: false), '')
-        .replaceAll(RegExp(r'Rp\.?', caseSensitive: false), '')
+        .replaceAll(
+          RegExp(r'\b(DB|CR|DEBIT|DEBET|KREDIT|CREDIT)\b', caseSensitive: false),
+          '',
+        )
+        .replaceAll(_currencyPrefixInCellRegex, '')
         .replaceAll('(', '')
         .replaceAll(')', '')
         .replaceAll('+', '')
@@ -1152,7 +1314,7 @@ class StatementParser {
     if (clean.isEmpty || clean == '0' || clean == '0.00' || clean == '0,00') {
       return 0;
     }
-    return TransactionParser.normalizeIdrAmount(clean);
+    return TransactionParser.normalizeAmount(clean, currency);
   }
 
   static DateTime? parseFlexibleDate(

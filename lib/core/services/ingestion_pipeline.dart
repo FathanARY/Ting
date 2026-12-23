@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../database/database_provider.dart';
 import '../database/default_seeds.dart';
 import '../database/ting_database.dart';
+import '../models/currency.dart';
 import '../models/domain_enums.dart';
 import '../models/raw_input.dart';
 import '../parser/auto_categorizer.dart';
@@ -13,6 +14,7 @@ import '../parser/deduplicator.dart';
 import '../parser/owner_name_matcher.dart';
 import '../parser/subscription_matcher.dart';
 import '../parser/transaction_parser.dart';
+import 'fx_rate_service.dart';
 
 /// Outcome returned after executing `IngestionPipeline.ingest`.
 class IngestionResult {
@@ -154,8 +156,8 @@ class IngestionPipeline {
       );
     }
 
-    // 3. Deterministic pure-Dart parsing (including enabled user custom rules
-    //    and locally configured Account Owner profile for recipient/self-transfer rules).
+    // 3. Deterministic pure-Dart parsing (including enabled user custom rules,
+    //    active Base Currency context, and locally configured Account Owner profile).
     final customRulesRaw = await _db.getConfig(AppConfigKeys.customParserRules);
     final customRules = CustomParserRule.decodeList(customRulesRaw);
     final ownerName = (await _db.getConfig(AppConfigKeys.ownerName) ?? '').trim();
@@ -166,10 +168,16 @@ class IngestionPipeline {
       primaryName: ownerName,
       aliases: ownerAliases,
     );
+    final baseCurrency = CurrencyRegistry.normalizeCode(
+      await _db.getConfig(AppConfigKeys.baseCurrency),
+    );
+    final fxRates = await FxRateService(database: _db).loadRateTable();
+
     final outcome = parser.parse(
       input,
       customRules: customRules,
       ownerProfile: ownerProfile,
+      defaultCurrency: baseCurrency,
     );
     switch (outcome) {
       case ParseIgnored(:final reason):
@@ -201,11 +209,10 @@ class IngestionPipeline {
         );
 
       case ParseSuccess(:final transaction):
-        // 4. Tier-2 cross-channel ±5 min deduplication.
+        // 4. Tier-2 cross-channel & cross-currency ±5 min deduplication.
         final txMs = transaction.timestamp.toUtc().millisecondsSinceEpoch;
         final windowMs = Deduplicator.crossChannelWindow.inMilliseconds;
-        final nearbyRows = await _db.findTransactionsInDedupWindow(
-          amount: transaction.amount,
+        final nearbyRows = await _db.findTransactionsInTimeWindow(
           type: transaction.type.dbValue,
           minTimestampMs: txMs - windowMs,
           maxTimestampMs: txMs + windowMs,
@@ -215,6 +222,9 @@ class IngestionPipeline {
               (r) => DedupCandidate(
                 id: r.id,
                 amount: r.amount,
+                currency: r.currency,
+                settledAmount: r.settledAmount,
+                settledCurrency: r.settledCurrency,
                 type: TransactionType.fromDb(r.type),
                 merchant: r.merchant,
                 sourceApp: r.sourceApp,
@@ -227,6 +237,8 @@ class IngestionPipeline {
         final tier2 = deduplicator.findTier2Match(
           incoming: transaction,
           windowCandidates: candidates,
+          fxRates: fxRates,
+          baseCurrency: baseCurrency,
         );
 
         if (tier2 != null) {
@@ -240,6 +252,18 @@ class IngestionPipeline {
                 merchant: tier2.enrichedMerchant != null
                     ? Value(tier2.enrichedMerchant!)
                     : const Value.absent(),
+                amount: tier2.enrichedAmount != null
+                    ? Value(tier2.enrichedAmount!)
+                    : const Value.absent(),
+                currency: tier2.enrichedCurrency != null
+                    ? Value(tier2.enrichedCurrency!)
+                    : const Value.absent(),
+                settledAmount: tier2.enrichedSettledAmount != null
+                    ? Value(tier2.enrichedSettledAmount!)
+                    : const Value.absent(),
+                settledCurrency: tier2.enrichedSettledCurrency != null
+                    ? Value(tier2.enrichedSettledCurrency!)
+                    : const Value.absent(),
                 updatedAt: Value(nowMs),
               ),
             );
@@ -250,7 +274,11 @@ class IngestionPipeline {
             RawLogsCompanion(
               status: Value(RawLogStatus.duplicate.dbValue),
               transactionId: Value(tier2.existingTransactionId),
-              errorReason: const Value('Merged with nearby transaction'),
+              errorReason: Value(
+                tier2.isCrossCurrencyMerge
+                    ? 'Merged cross-currency duplicate'
+                    : 'Merged with nearby transaction',
+              ),
             ),
           );
           return IngestionResult(
@@ -303,6 +331,7 @@ class IngestionPipeline {
                   id: s.id,
                   name: s.name,
                   amount: s.amount,
+                  currency: s.currency,
                   billingCycle: BillingCycle.fromDb(s.billingCycle),
                   nextBillingDateMs: s.nextBillingDate,
                   reminderDaysBefore: s.reminderDaysBefore,
@@ -315,6 +344,8 @@ class IngestionPipeline {
               .toList();
           matchedSub = subscriptionMatcher.findMatch(
             amount: transaction.amount,
+            currency: transaction.currency,
+            fxRates: fxRates,
             type: transaction.type,
             merchant: transaction.merchant,
             rawText: input.rawText,
@@ -335,6 +366,7 @@ class IngestionPipeline {
             TransactionsCompanion.insert(
               id: txId,
               amount: transaction.amount,
+              currency: Value(transaction.currency),
               type: transaction.type.dbValue,
               merchant: transaction.merchant,
               categoryId: Value(resolvedCategoryId),
