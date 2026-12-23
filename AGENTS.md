@@ -8,6 +8,7 @@ This file governs all AI coding agents working in this repository. Keep every ch
 
 - **Read `docs/PRD.md` first** before planning, scaffolding, or editing any feature; also **read `docs/DESIGN.md`** before building or modifying any UI, theme, copy, or interaction behavior.
 - **No silent drift:** If a task conflicts with `docs/PRD.md` or `docs/DESIGN.md`, stop and ask the user before changing requirements, UI behavior, or architecture. If approved, update the relevant doc in its own commit first.
+- **Keep Release Docs in Sync:** After finishing a feature set or version upgrade (before tagging/releasing), always check `README.md` and `RELEASE_NOTES.md` and update either or both files whenever user-facing features, install steps, supported currencies/channels, privacy notes, or release highlights changed. `RELEASE_NOTES.md` is published automatically as the GitHub Release description by Codemagic (`ios/scripts/publish_github_release.py`) and GitHub Actions (`.github/workflows/release.yml`).
 - **Respect Non-Goals:** Do NOT introduce:
   - Cloud backends, Firebase/Supabase sync, multi-user auth, or telemetry/analytics. (Opt-in download-only public FX rate lookup with zero user data sent is explicitly permitted per `docs/PRD.md`.)
   - Cloud LLM/AI API calls for transaction parsing (v1.0 is strictly deterministic regex/rules).
@@ -121,3 +122,5 @@ Every change to the codebase must follow these rules without exception:
 3. **Clean Staging & Secret Hygiene:**
    - Stage only files belonging to the current unit of work (`git add <file1> <file2>`). Inspect `git status` and `git diff --cached` before committing.
    - Never commit `.env`, OAuth client secret files (`google-services.json`, `GoogleService-Info.plist` with live secrets), signing keystores, build artifacts, or real personal bank statements.
+4. **Post-Upgrade Release Documentation Check:**
+   - Before running `scripts/release.ps1` or cutting a new version tag, verify whether `README.md` and `RELEASE_NOTES.md` need updates to reflect newly shipped features, fixes, or branding changes; commit those updates before bumping the version.
