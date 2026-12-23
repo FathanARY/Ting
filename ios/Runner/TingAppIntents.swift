@@ -78,12 +78,15 @@ struct IngestRawTextIntent: AppIntent {
 struct QuickLogExpenseIntent: AppIntent {
     static let title: LocalizedStringResource = "Quick Log Expense"
     static let description = IntentDescription(
-        "Quickly logs an expense amount (IDR) and merchant into Ting!."
+        "Quickly logs an expense amount, optional currency code, and merchant into Ting!."
     )
     static let openAppWhenRun: Bool = false
 
-    @Parameter(title: "Amount (IDR)")
-    var amountIdr: Int
+    @Parameter(title: "Amount")
+    var amount: Double
+
+    @Parameter(title: "Currency Code", default: "IDR")
+    var currency: String
 
     @Parameter(title: "Merchant or Note")
     var merchant: String
@@ -92,13 +95,21 @@ struct QuickLogExpenseIntent: AppIntent {
     var sourceApp: String
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard amountIdr > 0 else {
+        guard amount > 0 else {
             return .result(dialog: "Amount must be greater than zero.")
         }
         let cleanMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = cleanMerchant.isEmpty ? "Expense" : cleanMerchant
+        let cleanCode = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let resolvedCode = cleanCode.count == 3 ? cleanCode : "IDR"
+        let zeroDecimal = ["IDR", "JPY", "KRW", "VND"].contains(resolvedCode)
+        let formattedAmount = zeroDecimal
+            ? String(Int(amount.rounded()))
+            : String(format: "%.2f", amount)
+        let currencyToken = resolvedCode == "IDR" ? "Rp" : resolvedCode
+
         // Formatted deterministically for Ting's shared pure-Dart TransactionParser.
-        let syntheticText = "\(sourceApp): Pembayaran sebesar Rp \(amountIdr) di \(label) berhasil."
+        let syntheticText = "\(sourceApp): Pembayaran sebesar \(currencyToken) \(formattedAmount) di \(label) berhasil."
 
         TingAppGroupQueue.shared.enqueue(
             sourceApp: sourceApp,
@@ -108,7 +119,7 @@ struct QuickLogExpenseIntent: AppIntent {
         await MainActor.run {
             TingPlatformBridge.shared.notifyQueueUpdated()
         }
-        return .result(dialog: "Queued Rp \(amountIdr) at \(label) in Ting!.")
+        return .result(dialog: "Queued \(currencyToken) \(formattedAmount) at \(label) in Ting!.")
     }
 }
 
