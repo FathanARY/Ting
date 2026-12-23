@@ -6,7 +6,7 @@
 | **Category** | Personal Finance — Auto Expense & Subscription Tracker |
 | **Target Platforms** | Android (minSdk 26 / Android 8.0+) & iOS (iOS 16.0+) via Flutter |
 | **Distribution** | Open-source Android APK (GitHub Releases) & iOS SideStore sideload / local builds (not targeted for Play Store / App Store) |
-| **Primary Locale & Currency** | Indonesia (`id_ID`), Indonesian Rupiah (`IDR` / `Rp`) |
+| **Primary Locale & Currency** | Default Indonesia (`id_ID`, `IDR` / `Rp`), with multi-currency ledger & switchable Base Currency (~24 popular currencies) |
 | **Status** | Baseline v1.0 (Source of Truth) |
 
 ---
@@ -156,7 +156,7 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
 
 ### 4.1 Android Notification Listener (Kotlin)
 - **Whitelist-only capture:** Reads notifications strictly from user-enabled package IDs (default catalog: BCA mobile/myBCA, Livin' by Mandiri, BRImo, BNI/wondr, Bank Jago, blu by BCA Digital, Jenius, SeaBank, GoPay/Gojek, OVO, DANA, ShopeePay/Shopee).
-- **Pre-filter before queueing:** Immediately drop notifications containing OTP markers (`OTP`, `kode verifikasi`, `rahasia`, `jangan berikan`) or lacking financial signal tokens (`Rp`, `IDR`, `berhasil`, `pembayaran`, `transfer`, `debit`, `kredit`, `terima`, `bayar`, `QRIS`, `sukses`).
+- **Pre-filter before queueing:** Immediately drop notifications containing OTP markers (`OTP`, `kode verifikasi`, `rahasia`, `jangan berikan`) or lacking financial signal tokens (`Rp`, `IDR`, `$`, `USD`, `SGD`, `S$`, `MYR`, `RM`, `EUR`, `€`, `GBP`, `£`, `JPY`, `¥`, `AUD`, `THB`, `KRW`, `berhasil`, `pembayaran`, `transfer`, `debit`, `kredit`, `terima`, `bayar`, `QRIS`, `sukses`, `spent`, `paid`, `charged`, `debited`, `credited`, `purchase`, `payment`).
 - **Crash-safe local queue:** Kotlin writes accepted raw notifications (`packageName`, `title`, `body`, `postedAt`) directly into a native SQLite queue table. This guarantees zero loss if the Flutter UI is terminated or the device reboots.
 - **Flutter handoff:** On app resume, startup, or live `MethodChannel` ping (when app is active), `android_notif_bridge.dart` drains pending rows in FIFO order, feeds them through `IngestionPipeline`, and deletes drained rows only after transaction commit.
 
@@ -171,7 +171,7 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
 - **In-app registered intents (Swift `AppIntents` / `AppShortcutsProvider`, iOS 16+):**
   - `CaptureReceiptIntent`: accepts an image (e.g., from Shortcuts "Take Screenshot"), writes image/metadata to the shared **App Groups** container, runs on-device OCR or queues for Flutter processing, and triggers ingestion.
   - `IngestRawTextIntent`: accepts text (e.g., from SMS/Email automation) or opens deep link `ting://ingest?source=...&text=...` and writes to the App Groups queue.
-  - `QuickLogExpenseIntent`: prompts for amount & note (for "When App Closed" triggers) and writes directly to the App Groups queue.
+  - `QuickLogExpenseIntent`: prompts for amount (supporting decimals), optional currency code (defaults to active Base Currency), & note (for "When App Closed" triggers) and writes directly to the App Groups queue.
 - **1-click Shortcut template:** Settings provides a direct link to install a pre-built iCloud Shortcut ("Take Screenshot → Send to Ting").
 - **One-time manual OS setup (Apple restriction):** Settings includes a concise step-by-step checklist (~30 seconds) guiding the user to bind the Shortcut to *Back Tap (Double Tap)*, *Action Button*, or Shortcuts *Personal Automation*.
 - **Flutter handoff:** `ios_shortcut_bridge.dart` drains the App Groups shared queue on app launch/resume and deep-link invocation.
@@ -188,11 +188,11 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
   - **CSV (`.csv`):** Pure-Dart RFC-4180 parser with `,` / `;` / `\t` auto-delimiter detection and Indonesian bank column presets.
   - **Excel (`.xlsx`):** Pure-Dart OOXML reader supporting Indonesian bank exports and Ting's own exported `.xlsx` spreadsheets.
   - **PDF (`.pdf`):** Native text extraction (`pdfbox-android` Apache-2.0 on Android; built-in `PDFKit` on iOS) with password prompt support for encrypted bank e-Statements (e.g., BCA, Mandiri) and automatic fallback to on-device ML Kit OCR for scanned PDFs.
-- **Interactive Preview & Column Override:** Displays parsed candidate rows before saving, allows source bank selection & CSV/XLSX column mapping override.
-- **Same-Day Smart Deduplication & Self-Transfer Flagging:** Automatically flags rows matching an existing transaction's `(amount, type, local calendar day)` or exact `raw_hash` as `Already recorded`, and flags rows whose counterparty matches the configured Account Owner name/aliases as `Self-transfer` (both unchecked by default, user can force-check individual rows before committing through `IngestionPipeline` / `StatementImporter` with `captureMethod = statementImport`).
+- **Interactive Preview & Column Override:** Displays parsed candidate rows before saving, allows source bank selection, statement currency selection (auto-detected from statement headers/symbols with manual override), & CSV/XLSX column mapping override.
+- **Same-Day Smart Deduplication & Self-Transfer Flagging:** Automatically flags rows matching an existing transaction's `(amount, currency, type, local calendar day)` or exact `raw_hash` as `Already recorded`, and flags rows whose counterparty matches the configured Account Owner name/aliases as `Self-transfer` (both unchecked by default, user can force-check individual rows before committing through `IngestionPipeline` / `StatementImporter` with `captureMethod = statementImport`).
 
 ### 4.6 Manual Quick Entry
-- Single-screen/bottom-sheet input: Amount (IDR numeric keypad), Type (`Expense` / `Income`), Merchant/Note, Category (auto-suggested live from merchant text), Source App/Wallet, Date/Time (defaults to now).
+- Single-screen/bottom-sheet input: Inline Currency selector (defaults to active Base Currency), Adaptive numeric keypad (`000` key for 0-decimal currencies like `IDR`/`JPY`/`KRW`/`VND`; `.` decimal key with max 2 fractional digits for 2-decimal currencies like `USD`/`SGD`/`EUR`/`MYR`), Type (`Expense` / `Income`), Merchant/Note, Category (auto-suggested live from merchant text), Source App/Wallet, Date/Time (defaults to now).
 
 ---
 
@@ -200,7 +200,8 @@ All ingestion adapters must emit a `RawInput` object into `IngestionPipeline`:
 
 ### 5.1 Transaction Parser (`transaction_parser.dart`)
 - **Pure Dart & deterministic:** Zero I/O, zero network calls, 100% unit-testable.
-- **Amount normalization:** Parses Indonesian & international currency formats (`Rp 50.000`, `Rp50.000,00`, `IDR 150,000.00`, `Rp 1.250.000`) into **integer Rupiah (`int`)**. Never use floating-point (`double`) for monetary values.
+- **Multi-currency amount normalization:** Parses Indonesian and international currency formats (`Rp 50.000`, `Rp50.000,00`, `IDR 150,000.00`, `$20.00`, `US$19.99`, `S$15.50`, `RM 45.00`, `€9,99`, `£12.50`, `¥1,500`, `A$30.00`, `฿250.00`, `₩15,000`) into **integer minor units (`int`)** per currency (`0` decimals for `IDR`/`JPY`/`KRW`/`VND`; `2` decimals in cents for `USD`/`SGD`/`MYR`/`EUR`/`GBP`/`AUD`/etc.). Never use floating-point (`double`) for monetary values.
+  - **Ambiguous symbol resolution (Smart Context):** Unqualified `$` resolves to the active Base Currency when it is a dollar currency (`USD`, `SGD`, `AUD`, `CAD`, `HKD`, `TWD`, `NZD`) or matches source hints, otherwise defaults to `USD`; unqualified `¥` defaults to `JPY` (or `CNY` when Base Currency is `CNY`); built-in Indonesian bank/e-wallet templates default to `IDR` when no foreign symbol is present; Custom Parsers support an explicit default currency with auto-detect fallback.
 - **Direction detection (`expense` vs `income`) & Owner-Aware Counterparty Rules:**
   - Expense signals: `pembayaran`, `bayar`, `membayar`, `debit`, `keluar`, `transfer ke`, `mengirimkan uang`, `pembelian`, `QRIS`, `berhasil dibayar`, `transaksi sebesar`, `tagihan`.
   - Income signals: `masuk`, `kredit`, `diterima`, `transfer dari`, `top up berhasil`, `cashback`, `refund`, `gaji`.
@@ -219,15 +220,14 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 1. **Tier 1 — Exact Replay Hash (`raw_hash`):**
    - `SHA-256(lowercase(sourceApp) + "|" + normalizedRawText + "|" + timestampTruncatedToMinute)` (or `externalRef` match when present).
    - Exact match → reject immediately, log `raw_logs.status = 'duplicate'`.
-2. **Tier 2 — Cross-Channel Fuzzy Window (`±5 minutes`):**
-   - Query existing non-deleted transactions where:
-     - `amount == candidate.amount`
-     - `type == candidate.type`
-     - `abs(existing.timestamp - candidate.timestamp) <= 5 minutes`
-     - `sourceApp` matches OR either record has `sourceApp == 'Unknown'` (typical for OCR screenshots).
+2. **Tier 2 — Cross-Channel & Cross-Currency Fuzzy Window (`±5 minutes`):**
+   - Query existing non-deleted transactions where `type == candidate.type` and `abs(existing.timestamp - candidate.timestamp) <= 5 minutes`:
+     - **Same-currency match:** `existing.currency == candidate.currency`, `existing.amount == candidate.amount`, and `sourceApp` matches OR either record has `sourceApp == 'Unknown'` (typical for OCR screenshots).
+     - **Cross-currency match (`±5%` FX tolerance):** `existing.currency != candidate.currency`, FX-converted amounts via active local rates agree within `±5%` (covering bank FX markup/spreads), and either `sourceApp` matches, merchant tokens overlap, or one capture is from a distinct channel (e.g., foreign receipt Email `$20.00` + bank Notification `Rp 328.450`).
    - On match → **merge** instead of inserting a duplicate:
      - Keep the existing transaction record.
      - Enrich blank/generic fields (e.g., replace `Unknown` merchant or `Unknown` source with the richer Email/Notification metadata).
+     - For cross-currency merges, preserve the foreign original `(amount, currency)` as the primary amount and record the bank/base actual billed charge in `(settled_amount, settled_currency)` so Dashboard/Budget totals reflect the exact bank charge when Base Currency matches `settled_currency`.
      - Record the incoming payload in `raw_logs` with `status = 'duplicate'` and `transaction_id = existing.id`.
 
 ### 5.3 Rule-Based Auto-Categorizer (`auto_categorizer.dart`)
@@ -244,7 +244,15 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 - Manual category overrides on a transaction offer an optional 1-tap prompt: *"Always categorize `<merchant>` as `<category>`?"* to automatically add a keyword rule.
 
 ### 5.4 Subscription Matching
-- When an ingested expense matches an active subscription's name/keyword and approximate amount (within ±10% tolerance to account for FX/tax drift) near its `next_billing_date` (±5 days), Ting links the transaction to the subscription and offers/auto-advances `next_billing_date` by one billing cycle.
+- When an ingested expense matches an active subscription's name/keyword and approximate amount (within ±10% tolerance, comparing across currencies via active FX rates when needed to account for FX/tax drift) near its `next_billing_date` (±5 days), Ting links the transaction to the subscription and offers/auto-advances `next_billing_date` by one billing cycle.
+
+### 5.5 Multi-Currency & FX Conversion Engine (`lib/core/services/fx_rate_service.dart`)
+- **Curated Currency Registry (~24 currencies):** `IDR`, `USD`, `SGD`, `MYR`, `EUR`, `GBP`, `JPY`, `AUD`, `THB`, `KRW`, `CNY`, `HKD`, `TWD`, `PHP`, `VND`, `CAD`, `CHF`, `NZD`, `INR`, `AED`, `SAR`, `TRY`, `BRL`, `MXN`.
+- **Hybrid FX Rate Model (Offline-First + Opt-In Public API):**
+  - Ships with bundled offline baseline rates (relative to USD pivot) and supports per-currency manual rate overrides stored locally.
+  - Provides a manual **"Refresh Rates Now"** action and an **opt-in "Auto-refresh daily" toggle (default OFF)** that downloads public market rates from a keyless public FX JSON endpoint at most once per 24 hours with zero user data transmitted.
+  - Manual rate overrides are never overwritten by automatic or manual API refreshes unless explicitly reset by the user.
+- **Dynamic Conversion Semantics:** Switching Base Currency recalculates all Dashboard, Budget, Chart, and Subscription totals dynamically from canonical `(amount, currency)` values via active local rates without rounding drift. When a transaction has `(settled_amount, settled_currency)` matching the active Base Currency, that exact settled amount takes precedence over FX estimation.
 
 ---
 
@@ -252,25 +260,26 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 
 ### F1: Dashboard (Home Tab)
 - Horizontal swipeable 3-month slider at the top header (displays 3 visible months at a time, defaults to the current month highlighted brighter, supports horizontal swipe/slide & tap selection to browse older months, stops at the current month with no future months, no `<`/`>` arrow buttons).
-- KPI summary cards: Total Expense, Total Income, Net Cashflow, and Monthly Budget progress bar (warning state at ≥80%, exceeded state at ≥100%).
-- **Daily Spending Trend Chart** (line/bar chart via `fl_chart`).
+- Centered Total Spent hero aggregated into the active **Base Currency**; tapping the muted currency prefix (`Rp` / `$`) opens a fast Base Currency switcher sheet without adding header clutter.
+- KPI summary cards: Total Expense, Total Income, Net Cashflow, and Monthly Budget progress bar (warning state at ≥80%, exceeded state at ≥100%), all rendered in the active Base Currency.
+- **Daily Spending Trend Chart** (line/bar chart via `fl_chart`) with dynamic Y-axis scale and currency-appropriate compact labels (`rb`/`jt` for IDR, `K`/`M` for other currencies).
 - **Category Breakdown Chart** (donut/pie chart + top categories ranked list).
-- **Upcoming Subscriptions Card:** Next 3 renewals due within 14 days + total normalized monthly fixed subscription cost.
+- **Upcoming Subscriptions Card:** Next 3 renewals due within 14 days + total normalized monthly fixed subscription cost in Base Currency.
 - Quick-action FAB for Manual Entry (plus quick "Scan/Import Receipt Image" action).
 
 ### F2: Transactions & Auto-Capture Inbox (Transactions Tab)
-- Chronological feed grouped by date (`Today`, `Yesterday`, `DD MMM YYYY`).
-- Each row shows: Category icon/color, Merchant name, Source app + Capture method badge (`Auto`, `Email`, `OCR`, `Shortcut`, `Manual`), Amount (formatted `Rp 50.000`, color-coded out/in), Timestamp.
+- Chronological feed grouped by date (`Today`, `Yesterday`, `DD MMM YYYY`) with daily totals converted to the active Base Currency.
+- Each row shows: Category icon/color, Merchant name, Source app + Capture method micro-icon, Amount in its original currency (and when `currency != baseCurrency`, a muted 2nd line underneath showing `≈` converted Base Currency equivalent or exact `settled_amount` without `≈`).
 - **1-Tap Category Override:** Tapping the category badge opens a fast bottom sheet to reassign category (with optional "Save as rule").
-- Search bar + filters (Date range, Type, Category, Source app, Capture method).
-- Tap row for Transaction Detail & Edit (amount, type, merchant, category, source, note, timestamp, delete, and link to original `raw_log` text).
+- Search bar + filters (Date range, Type, Category, Currency, Source app, Capture method).
+- Tap row for Transaction Detail & Edit (amount, currency, optional Actual Billed Amount override when foreign, type, merchant, category, source, note, timestamp, delete, and link to original `raw_log` text).
 
 ### F3: Subscriptions (Subscriptions Tab)
-- Summary header: **Total Monthly Fixed Cost** (yearly plans normalized via `amount / 12`, weekly via `amount * 4.33`) and active count.
-- List sorted by soonest `next_billing_date` with countdown pill (`Due in 3d`, `Due today`, `Overdue`).
-- Add / Edit / Pause / Delete subscription: `name`, `amount` (IDR), `billing_cycle` (`weekly`, `monthly`, `yearly`), `next_billing_date`, `reminder_days_before` (default `3`), `category_id`, `match_keyword`, `is_active`.
-- **Daily Reminder Worker:** Runs once daily via `workmanager`, checks active subscriptions due in `reminder_days_before` days or today (`0` days), and posts local notifications via `flutter_local_notifications`.
-- Action button "Mark Paid" to log a manual/confirmed payment and advance `next_billing_date`.
+- Summary header: **Total Monthly Fixed Cost** converted to Base Currency (yearly plans normalized via `amount / 12`, weekly via `amount * 4.33`) and active count.
+- List sorted by soonest `next_billing_date` with countdown pill (`Due in 3d`, `Due today`, `Overdue`) and dual-line amount display when subscription currency differs from Base Currency.
+- Add / Edit / Pause / Delete subscription: `name`, `amount` (minor units), `currency`, `billing_cycle` (`weekly`, `monthly`, `yearly`), `next_billing_date`, `reminder_days_before` (default `3`), `category_id`, `match_keyword`, `is_active`.
+- **Daily Reminder Worker:** Runs once daily via `workmanager`, checks active subscriptions due in `reminder_days_before` days or today (`0` days), and posts local notifications via `flutter_local_notifications` formatted in each subscription's currency.
+- Action button "Mark Paid" to log a manual/confirmed payment (preserving the subscription's currency) and advance `next_billing_date`.
 
 ### F4: Categories & Rules (Accessible from Settings / Transactions)
 - CRUD for Categories (`name`, `icon`, `color_hex`, `type`: `expense`/`income`).
@@ -288,21 +297,25 @@ Multi-channel ingestion (especially Android Notif + Email, or iOS Back Tap OCR +
 - **Email Auto-Sync (Android & iOS):** Connect/Disconnect Gmail (OAuth) or IMAP, Sender Allowlist editor, Sync interval/status, "Sync Now" button.
 - **iOS Quick Capture Setup (iOS only):** Status of `AppIntents` registration, 1-click "Install Back Tap OCR Shortcut" button, step-by-step Back Tap / Automation checklist.
 - **Account Owner Profile & First-Launch Prompt:** Optional one-time modal prompt on first app launch allowing the user to enter their full name (with `Skip for now`), plus an **Account Owner** editor in Settings to set Primary Name and optional bank/e-wallet Aliases used for recipient-income and self-transfer detection. Stored locally in `app_configs` and included in local backup/restore.
-- **Budget & Preferences:** Monthly budget target (IDR), reminder notification time, and Transaction Alerts toggle (default ON — fires local OS notifications for auto-captured expenses/income, summarizing batches of >3 transactions and skipping manual entry / bulk statement imports).
-- **Local Backup & Export + Statement Import:** Save/Restore full lossless local database backup (Replace or Merge, excluding secure credentials); export transactions to Excel (`.xlsx`, all transactions or selected month); bulk import bank e-Statements (PDF, CSV, XLSX) with preview & same-day deduplication.
-- **Custom Parsers (`Settings → Data`):** Guided + Advanced Regex builder with live sample tester for unsupported banks/e-wallets (also accessible directly via `"Create Parser"` on `Raw Logs → Failed` cards).
+- **Currency & Exchange Rates:** Switch Base Currency (searchable ~24 popular currencies), view/edit exchange rates with manual override protection, reset manual overrides, tap **"Refresh Rates Now"**, and toggle opt-in **"Auto-refresh daily"** (default OFF) with last-synced timestamp.
+- **Budget & Preferences:** Monthly budget target (stored with its currency and auto-converted when Base Currency changes), reminder notification time, and Transaction Alerts toggle (default ON — fires local OS notifications formatted in each transaction's currency, summarizing batches of >3 transactions and skipping manual entry / bulk statement imports).
+- **Local Backup & Export + Statement Import:** Save/Restore full lossless local database backup v2 (Replace or Merge, including currency metadata, settled overrides, FX rates, and budget currency while remaining 100% backwards-compatible with v1 backups, excluding secure credentials); export transactions to Excel (`.xlsx` with `Amount`, `Currency`, and `Amount (<Base>)` columns plus Base Currency summary); bulk import bank e-Statements (PDF, CSV, XLSX) with currency detection/override, preview & same-day deduplication.
+- **Custom Parsers (`Settings → Data`):** Guided + Advanced Regex builder with optional default currency and live sample tester for unsupported banks/e-wallets (also accessible directly via `"Create Parser"` on `Raw Logs → Failed` cards).
 
 ---
 
-## 7. Data Model (Drift / SQLite)
+## 7. Data Model (Drift / SQLite — Schema v2)
 
-All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are stored as **UTC epoch milliseconds (`INTEGER`)** and rendered in local timezone.
+All monetary amounts are stored as **`INTEGER` minor units** per currency (`0` decimals for `IDR`/`JPY`/`KRW`/`VND`; `2` decimals in cents for `USD`/`SGD`/`MYR`/`EUR`/`GBP`/etc.). Timestamps are stored as **UTC epoch milliseconds (`INTEGER`)** and rendered in local timezone.
 
 ### `transactions`
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `TEXT` | `PRIMARY KEY` | UUID v4 |
-| `amount` | `INTEGER` | `NOT NULL, CHECK(amount > 0)` | Whole IDR |
+| `amount` | `INTEGER` | `NOT NULL, CHECK(amount > 0)` | Integer minor units of `currency` |
+| `currency` | `TEXT` | `NOT NULL DEFAULT 'IDR'` | ISO-4217 currency code (e.g., `IDR`, `USD`, `SGD`) |
+| `settled_amount` | `INTEGER` | `NULLABLE` | Optional exact bank/card billed amount in minor units of `settled_currency` |
+| `settled_currency` | `TEXT` | `NULLABLE` | ISO-4217 code for `settled_amount` |
 | `type` | `TEXT` | `NOT NULL` | `expense` \| `income` |
 | `merchant` | `TEXT` | `NOT NULL` | Cleaned merchant/counterparty |
 | `note` | `TEXT` | `NULLABLE` | Optional user note |
@@ -316,14 +329,15 @@ All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are sto
 | `created_at` | `INTEGER` | `NOT NULL` | UTC epoch ms |
 | `updated_at` | `INTEGER` | `NOT NULL` | UTC epoch ms |
 
-*Indexes:* `(timestamp DESC)`, `(amount, type, timestamp)` for Tier-2 deduplication, `(raw_hash)`.
+*Indexes:* `(timestamp DESC)`, `(amount, type, timestamp)` and `(type, timestamp)` for Tier-2 deduplication, `(raw_hash)`.
 
 ### `subscriptions`
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `TEXT` | `PRIMARY KEY` | UUID v4 |
 | `name` | `TEXT` | `NOT NULL` | e.g., `Spotify`, `Netflix`, `iCloud+` |
-| `amount` | `INTEGER` | `NOT NULL, CHECK(amount > 0)` | Whole IDR |
+| `amount` | `INTEGER` | `NOT NULL, CHECK(amount > 0)` | Integer minor units of `currency` |
+| `currency` | `TEXT` | `NOT NULL DEFAULT 'IDR'` | ISO-4217 currency code |
 | `billing_cycle` | `TEXT` | `NOT NULL` | `weekly` \| `monthly` \| `yearly` |
 | `next_billing_date` | `INTEGER` | `NOT NULL` | UTC epoch ms (date boundary) |
 | `reminder_days_before` | `INTEGER` | `NOT NULL DEFAULT 3` | Remind at H-N and H-0 |
@@ -370,7 +384,7 @@ All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are sto
 ### `app_configs` (Key-Value & Allowlists)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
-| `key` | `TEXT` | `PRIMARY KEY` | e.g., `monthly_budget_idr`, `android_pkg_whitelist`, `email_sender_whitelist`, `email_last_sync_at`, `transaction_alerts_enabled`, `owner_name`, `owner_name_aliases`, `owner_name_prompted` |
+| `key` | `TEXT` | `PRIMARY KEY` | e.g., `base_currency`, `monthly_budget_amount`, `monthly_budget_currency`, `monthly_budget_idr` (legacy fallback), `fx_rates_json`, `fx_manual_overrides_json`, `fx_auto_refresh_enabled`, `fx_last_sync_at`, `android_pkg_whitelist`, `email_sender_whitelist`, `email_last_sync_at`, `transaction_alerts_enabled`, `owner_name`, `owner_name_aliases`, `owner_name_prompted` |
 | `value` | `TEXT` | `NOT NULL` | Scalar or JSON-encoded string |
 | `updated_at` | `INTEGER` | `NOT NULL` | UTC epoch ms |
 
@@ -384,7 +398,7 @@ All monetary amounts are stored as **`INTEGER` (whole IDR)**. Timestamps are sto
 
 | Area | Requirement |
 | --- | --- |
-| **Privacy** | Zero data leaves device except user-initiated OAuth/IMAP reads from the user's own email inbox. No analytics, crash reporters, or third-party trackers. |
+| **Privacy** | Zero user data leaves device. Network calls are strictly limited to user-initiated OAuth/IMAP reads from the user's own email inbox and optional opt-in download-only public FX market rate refreshes (disabled by default, zero personal/financial payload sent). No analytics, crash reporters, or third-party trackers. |
 | **Security** | OAuth tokens and IMAP passwords stored exclusively in `flutter_secure_storage`. OTP/chat notifications dropped in memory before persistence. |
 | **Reliability** | Android notification queue persists across app swipe-kill and OS reboot. Email sync is idempotent and resumable. |
 | **Performance** | Cold start < 1.5s; single `RawInput` parse + dedup < 15ms; on-device OCR < 2s per receipt image; no polling loop for Android notifications. |

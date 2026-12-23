@@ -9,7 +9,7 @@ This file governs all AI coding agents working in this repository. Keep every ch
 - **Read `docs/PRD.md` first** before planning, scaffolding, or editing any feature; also **read `docs/DESIGN.md`** before building or modifying any UI, theme, copy, or interaction behavior.
 - **No silent drift:** If a task conflicts with `docs/PRD.md` or `docs/DESIGN.md`, stop and ask the user before changing requirements, UI behavior, or architecture. If approved, update the relevant doc in its own commit first.
 - **Respect Non-Goals:** Do NOT introduce:
-  - Cloud backends, Firebase/Supabase sync, multi-user auth, or telemetry/analytics.
+  - Cloud backends, Firebase/Supabase sync, multi-user auth, or telemetry/analytics. (Opt-in download-only public FX rate lookup with zero user data sent is explicitly permitted per `docs/PRD.md`.)
   - Cloud LLM/AI API calls for transaction parsing (v1.0 is strictly deterministic regex/rules).
   - Public Play Store / App Store publishing, monetization, or store-compliance boilerplate.
   - Reading non-whitelisted notifications (WhatsApp/chat/OTP/social media).
@@ -44,9 +44,9 @@ Do not swap or add competing libraries without explicit user approval and a PRD 
    - **Android Kotlin (`android/`):** Only implements `NotificationListenerService` (whitelist check + OTP/non-financial pre-filter + write to `ting_native_queue.db`), `MethodChannel` bridge, and `<intent-filter>`. Never rely solely on live `MethodChannel` delivery; notifications must persist to the native SQLite queue first so kills/reboots lose zero events.
    - **iOS Swift (`ios/`):** Only implements `ShareExtension`, `AppIntents` / `AppShortcutsProvider`, deep-link routing (`ting://`), and App Groups queue handoff (`group.com.ting.app`).
 3. **Zero Floating-Point Money:**
-   - Represent all IDR amounts (transactions, subscriptions, budgets) strictly as `int` (whole Rupiah) in Dart and `INTEGER` in SQLite. Never use `double` for stored or summed money.
+   - Represent all monetary amounts (transactions, settled overrides, subscriptions, budgets) strictly as `int` minor units per currency (`0` decimals for zero-decimal currencies such as `IDR`, `JPY`, `KRW`, `VND`; `2` decimals in cents for decimal currencies such as `USD`, `SGD`, `MYR`, `EUR`, `GBP`) in Dart and `INTEGER` in SQLite. Never use `double` for stored or summed money.
 4. **Mandatory Deduplication:**
-   - All automated ingestions must flow through `Deduplicator` (Tier-1 exact `raw_hash` check + Tier-2 `±5 min` cross-channel amount/type merge). Never insert automated transactions directly into `transactions`.
+   - All automated ingestions must flow through `Deduplicator` (Tier-1 exact `raw_hash` check + Tier-2 `±5 min` cross-channel merge supporting exact same-currency and `±5%` FX-converted cross-currency matches). Never insert automated transactions directly into `transactions`.
 5. **Mandatory Auditability (`raw_logs`):**
    - Every non-manual ingestion event must record a row in `raw_logs` with accurate status (`pending`, `parsed`, `failed`, `ignored`, `duplicate`) and `error_reason` on failure. Never swallow parse failures silently.
 6. **Privacy & Security by Construction:**
@@ -92,9 +92,9 @@ Before committing code changes:
 - **Static analysis:** Run `flutter analyze` and fix all warnings/errors.
 - **Unit & widget tests:** Run `flutter test` and ensure 100% pass.
 - **Parser & pipeline changes:** Any change to `transaction_parser.dart`, `deduplicator.dart`, or `auto_categorizer.dart` MUST include unit tests with:
-  - Anonymized Indonesian bank/e-wallet/subscription fixtures (`Rp 50.000`, `IDR 150,000.00`, QRIS, debit/credit).
-  - Negative fixtures (OTP messages, promos, chat texts) proving they are rejected/ignored.
-  - Cross-channel deduplication tests (e.g., Android Notification + Email within ±5 min, iOS OCR + Email within ±5 min).
+  - Anonymized Indonesian and multi-currency bank/e-wallet/subscription fixtures (`Rp 50.000`, `IDR 150,000.00`, `$20.00`, `S$15.50`, `€9,99`, `¥1,500`, QRIS, debit/credit).
+  - Negative fixtures (OTP messages, promos, chat texts, FX-rate news) proving they are rejected/ignored.
+  - Cross-channel and cross-currency deduplication tests (e.g., Android Notification + Email within ±5 min, USD receipt + IDR bank charge within ±5 min / ±5%, iOS OCR + Email within ±5 min).
 - **Native changes:** Verify Android changes compile (`./gradlew assembleDebug` or `:app:compileDebugKotlin`) and note Xcode verification status if editing `ios/` on a non-macOS host.
 
 ---

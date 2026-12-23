@@ -72,7 +72,7 @@ shapes:
 
 ## Overview
 
-**Ting!** is a local-first, cross-platform mobile expense and subscription tracker built in Flutter (Material 3) for Indonesian Rupiah (`IDR`) daily finance.
+**Ting!** is a local-first, cross-platform mobile expense and subscription tracker built in Flutter (Material 3), defaulting to Indonesian Rupiah (`IDR`) with multi-currency ledger support and instant Base Currency switching.
 
 ### Design Direction
 - **Aesthetic Anchor:** Dime-inspired monochromatic calm paired with DaySpend's effortless timeframe clarity and Today's Budget's unmistakable budget health signaling.
@@ -152,12 +152,14 @@ Each category icon uses a **14% opacity tinted background** of its accent hex pa
 | `Caption / Meta` | Plus Jakarta Sans | `12px / 16px` | `500` | `+0.01em` | `BCA · 14:20`, pill switcher labels, chart ticks, status pills |
 | `Mono Log` | JetBrains Mono | `12px / 18px` | `400` | `0em` | Raw notification/email/OCR payload inspection |
 
-### Indonesian Rupiah (IDR) Formatting Rules
-- **Integer-only display:** Never render `,00` decimals (consistent with integer IDR storage in `docs/PRD.md`).
-- **Dot thousand separators:** Format as `Rp 1.250.000` (space after `Rp`).
-- **Prefix de-emphasis:** Render `Rp` one step smaller and in `textMuted` (`#7D8590`) on Hero totals so the numeric value reads instantaneously.
-- **Sign & Color:** Expenses display `-Rp 45.000` in `textPrimary` (calm, non-punitive); Income displays `+Rp 2.500.000` in `semanticSafe` (`#34D399`).
-- **Compact notation:** Use `rb` / `jt` (`450 rb`, `1,2 jt`) **only** on constrained `fl_chart` axis labels; never abbreviate hero totals or transaction rows.
+### Multi-Currency Formatting Rules
+- **Natural per-currency formatting:**
+  - Zero-decimal currencies (`IDR`, `JPY`, `KRW`, `VND`): integer-only display, never render `.00`/`,00` (`Rp 1.250.000`, `¥1,500`, `₩15,000`, `₫250.000`).
+  - Decimal currencies (`USD`, `SGD`, `MYR`, `EUR`, `GBP`, `AUD`, etc.): preserve 2 fractional digits (`$1,250.50`, `$20.00`, `S$15.50`, `€1.250,50`, `RM 45.00`) on rows so vertical columns align cleanly under `tabular-nums`.
+- **Prefix de-emphasis & quick switch:** Render the currency prefix (`Rp`, `$`, `S$`, `€`, `¥`) one step smaller and in `textMuted` (`#7D8590`) on Hero totals; on the Dashboard Hero, tapping the prefix opens the Base Currency picker bottom sheet without adding header chrome.
+- **Sign & Color:** Expenses display `-Rp 45.000` / `-$20.00` in `textPrimary` (calm, non-punitive); Income displays `+Rp 2.500.000` / `+$120.00` in `semanticSafe` (`#34D399`).
+- **Dual-line foreign row:** When a transaction or subscription's currency differs from the active Base Currency, display the original currency on line 1 (`-$20.00`) and the converted equivalent in `12px textMuted` on line 2 (`≈ -Rp 325.000`, or `-Rp 328.450` without `≈` when an exact bank-settled override is stored).
+- **Compact notation:** Use `rb` / `jt` (`450 rb`, `1,2 jt`) for `IDR` and `K` / `M` (`1.5K`, `1.2M`) for other currencies **only** on constrained `fl_chart` axis labels; never abbreviate hero totals or transaction rows.
 
 ---
 
@@ -207,7 +209,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
   4. `Subscriptions` (repeat/calendar rounded icon)
   5. `Settings` (sliders/gear rounded icon)
 - **Active Tab State:** Icon shifts to `textPrimary` with a tiny `4px` indicator dot directly beneath it (icon-only clean dock, accessible tooltips/semantics in code).
-- **Center `+` Action:** Opens the **Quick Entry Bottom Sheet** (Amount numeric keypad + Expense/Income pill + Merchant + Category + Source) with a prominent top pill button **"Scan / Import Receipt (OCR)"** for 1-tap receipt capture.
+- **Center `+` Action:** Opens the **Quick Entry Bottom Sheet** (inline Currency selector chip + Adaptive numeric keypad with `000` for 0-decimal currencies and `.` for 2-decimal currencies + Expense/Income pill + Merchant + Category + Source) with a prominent top pill button **"Scan / Import Receipt (OCR)"** for 1-tap receipt capture.
 
 ### 2. Dashboard Hero Header (F1 — Dime + DaySpend Synthesis)
 - **Top Utility Bar (Horizontal Swipeable 3-Month Slider):**
@@ -217,7 +219,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
   - **Zero Healthy-State Clutter:** Keep the header free of permanent `"Auto"` status badges when capture is healthy; surface a subtle coral exception indicator only when unreviewed failed logs exist or capture permission requires attention.
 - **Centered Total Spent Hero:**
   - Muted eyebrow label: `Total Spent`
-  - Large centered tabular figure: `Rp` (`20px`, `textMuted`) + `4.285.000` (`36px`, `700`, `textPrimary`)
+  - Large centered tabular figure: tappable currency prefix (`Rp` / `$`, `20px`, `textMuted`, subtle tap target to quick-switch Base Currency) + `4.285.000` (`36px`, `700`, `textPrimary`)
   - Compact pill switcher directly underneath (`Today` | `Week` | `Month` — active segment filled `primary` with `onPrimary` text, inactive `textSecondary`).
 - **Monthly Budget Card:**
   - Header row: `Monthly Budget` (left) + `71% used` (right, semantic color).
@@ -237,7 +239,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
   - **Center:**
     - Line 1: Merchant name (`14px`, `600`, `textPrimary`, single-line ellipsis).
     - Line 2: Subtle metadata (`12px`, `textMuted`): `BCA · 14:20` followed by a quiet `12px` monochrome capture-method micro-icon (`bolt` = Android Notif, `mail` = Email, `scan_line` = OCR, `sparkles` = iOS Shortcut, `file_spreadsheet` = Statement Import; omitted for Manual).
-  - **Right:** Tabular IDR amount (`15px`, `600`, `-Rp 45.000` in `textPrimary`, `+Rp 500.000` in `semanticSafe`).
+  - **Right:** Tabular amount (`15px`, `600`, `-Rp 45.000` / `-$20.00` in `textPrimary`, `+Rp 500.000` in `semanticSafe`). When `currency != baseCurrency`, stack a quiet `12px textMuted` converted line underneath (`≈ -Rp 325.000`, or exact `-Rp 328.450` when settled).
 
 ### 4. Subscriptions Screen (F3)
 - **Hero Summary:** Centered **Monthly Fixed Cost** (`Rp 348.000 / mo`, normalized across weekly/monthly/yearly cycles) + active subscription count subtitle.
@@ -257,9 +259,10 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
 - Grouped iOS/Dime-style `#14171A` settings sections (`1px` hairline dividers):
   - **Capture Channels:** Android Notification Access status (green dot `Active` / amber `Setup required`) + App Whitelist; Email Auto-Sync status + `"Sync Now"` button; iOS Shortcuts 1-click template & Back Tap checklist.
   - **Account Owner & First-Launch Prompt:** Optional one-time bottom sheet on first launch (`#14171A` elevated sheet, `1px solid #23282E`, drag handle pill, full-name text field, primary `Save` pill button + muted `Skip for now`) plus a **Your Name** row in Settings to edit Primary Name and optional Aliases chips.
-  - **Budget & Reminders:** Monthly budget cap (IDR), daily reminder time.
-  - **Data & Diagnostics:** Categories & Rules, Custom Parsers (Guided + Regex builder with live tester), Raw Logs Debugger (with failed count badge), Backup & Export (Save/Restore full local backup, Export to Excel `.xlsx`, and Bulk Import Bank Statement PDF/CSV/XLSX), Theme selector (`Dark`, `Light`, `System`).
-  - **App Icon & Adaptive Splash:** Warm espresso matte (`#25211D`) app emblem featuring an ivory 3D piggy bank with a glowing gold coin dropping into its slot; adaptive matte Dark (`#0B0D0F`) / Light (`#F7F8FA`) launch splash displaying the centered Ting! piggy mark.
+  - **Currency & Exchange Rates:** Base Currency search picker (clean monochromatic ISO code badges like `IDR`, `USD`, `SGD` — no emoji flags), active exchange rates list with per-currency manual override and reset-to-market action, **"Refresh Rates Now"** button, and opt-in **"Auto-refresh daily"** toggle (default OFF).
+  - **Budget & Reminders:** Monthly budget cap (in active Base Currency, auto-converted on Base Currency switch), daily reminder time.
+  - **Data & Diagnostics:** Categories & Rules, Custom Parsers (Guided + Regex builder with currency selector and live tester), Raw Logs Debugger (with failed count badge), Backup & Export (Save/Restore full local backup v2 backwards-compatible with v1, Export to Excel `.xlsx` with original + Base Currency columns, and Bulk Import Bank Statement PDF/CSV/XLSX), Theme selector (`Dark`, `Light`, `System`).
+  - **App Icon & Adaptive Splash:** Deep matte obsidian (`#090D10`) emblem featuring a crisp geometric white sliced **"T"** monogram accented by a semantic mint dot (`#34D399`) at top-right; adaptive matte Dark (`#0B0D0F`) / Light (`#F7F8FA`) launch splash displaying the centered Ting! emblem.
 
 ---
 
@@ -267,7 +270,7 @@ OLED Dark minimalism relies on **tonal surface stepping + `1px` crisp hairlines*
 
 ### Do
 - **Do** keep the `#0B0D0F` screen canvas calm and monochromatic; reserve vivid color strictly for category squircles, chart segments, and semantic states.
-- **Do** enforce `tabular-nums` and integer IDR formatting (`Rp 1.250.000`, never `,00`) on all financial amounts.
+- **Do** enforce `tabular-nums` and natural per-currency formatting (`Rp 1.250.000` integer-only for zero-decimal currencies; `$20.00` with 2 decimals on rows for decimal currencies) on all financial amounts.
 - **Do** limit transaction rows to 2 clean lines with quiet capture micro-icons rather than noisy multi-badge rows.
 - **Do** treat the category squircle on every transaction row as a direct 1-tap override affordance.
 - **Do** preserve `≥4.5:1` contrast (WCAG AA) for all labels and metadata in both OLED Dark and Light modes.
