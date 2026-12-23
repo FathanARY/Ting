@@ -110,9 +110,17 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "build/${IPA_NAME}" --clobber
           else
-            gh release create "$TAG" "build/${IPA_NAME}" \
-              --title "Ting! ${TAG}" \
-              --generate-notes
+            if [ -s RELEASE_NOTES.md ]; then
+              NOTES="$(sed "s/{version}/${TAG}/g" RELEASE_NOTES.md)"
+              gh release create "$TAG" "build/${IPA_NAME}" \
+                --title "Ting! ${TAG}" \
+                --notes "${NOTES}" \
+                --generate-notes
+            else
+              gh release create "$TAG" "build/${IPA_NAME}" \
+                --title "Ting! ${TAG}" \
+                --generate-notes
+            fi
           fi
 
       - name: Write SideStore install summary

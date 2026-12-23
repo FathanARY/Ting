@@ -78,9 +78,17 @@ jobs:
           git push origin "${NEW_TAG}"
 
           if ! gh release view "${NEW_TAG}" >/dev/null 2>&1; then
-            gh release create "${NEW_TAG}" \
-              --title "Ting! ${NEW_TAG}" \
-              --generate-notes
+            if [ -s RELEASE_NOTES.md ]; then
+              NOTES="$(sed "s/{version}/${NEW_TAG}/g" RELEASE_NOTES.md)"
+              gh release create "${NEW_TAG}" \
+                --title "Ting! ${NEW_TAG}" \
+                --notes "${NOTES}" \
+                --generate-notes
+            else
+              gh release create "${NEW_TAG}" \
+                --title "Ting! ${NEW_TAG}" \
+                --generate-notes
+            fi
           fi
 
       - name: Write release summary

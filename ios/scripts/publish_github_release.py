@@ -93,27 +93,73 @@ def github_request(
         return err.code, err.read()
 
 
-def get_or_create_release(repo: str, tag: str, token: str) -> dict:
+def load_release_notes(repo_root: Path, tag: str) -> str | None:
+    notes_path = repo_root / "RELEASE_NOTES.md"
+    if not notes_path.is_file():
+        return None
+    raw = notes_path.read_text(encoding="utf-8").strip()
+    if not raw:
+        return None
+    return raw.replace("{version}", tag)
+
+
+def _needs_curated_body_update(existing_body: str, curated_notes: str) -> bool:
+    trimmed = existing_body.strip()
+    if not trimmed:
+        return True
+    first_heading = curated_notes.splitlines()[0].strip()
+    if first_heading and first_heading in trimmed:
+        return False
+    # Upgrade auto-generated stub bodies (e.g. only "**Full Changelog**: ...") cleanly.
+    lines = [ln.strip() for ln in trimmed.splitlines() if ln.strip()]
+    return len(lines) <= 2 and all("Full Changelog" in ln or ln.startswith("## What's Changed") for ln in lines)
+
+
+def get_or_create_release(
+    repo: str,
+    tag: str,
+    token: str,
+    release_notes: str | None = None,
+) -> dict:
     status, body = github_request(
         "GET", f"{API_BASE}/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}", token
     )
     if status == 200:
-        return json.loads(body.decode("utf-8"))
+        release = json.loads(body.decode("utf-8"))
+        if release_notes and _needs_curated_body_update(release.get("body") or "", release_notes):
+            existing_body = (release.get("body") or "").strip()
+            merged_body = (
+                f"{release_notes}\n\n---\n\n{existing_body}"
+                if existing_body
+                else release_notes
+            )
+            patch_status, patch_body = github_request(
+                "PATCH",
+                f"{API_BASE}/repos/{repo}/releases/{release['id']}",
+                token,
+                payload={"body": merged_body},
+            )
+            if patch_status == 200:
+                return json.loads(patch_body.decode("utf-8"))
+        return release
     if status != 404:
         raise RuntimeError(f"Failed to query release {tag} (HTTP {status}): {body.decode('utf-8', 'replace')}")
 
     print(f"Release {tag} does not exist yet — creating release 'Ting! {tag}'...")
+    payload: dict[str, object] = {
+        "tag_name": tag,
+        "name": f"Ting! {tag}",
+        "draft": False,
+        "prerelease": False,
+        "generate_release_notes": True,
+    }
+    if release_notes:
+        payload["body"] = release_notes
     status, body = github_request(
         "POST",
         f"{API_BASE}/repos/{repo}/releases",
         token,
-        payload={
-            "tag_name": tag,
-            "name": f"Ting! {tag}",
-            "draft": False,
-            "prerelease": False,
-            "generate_release_notes": True,
-        },
+        payload=payload,
     )
     if status in (200, 201):
         return json.loads(body.decode("utf-8"))
@@ -272,7 +318,8 @@ def main(argv: list[str]) -> int:
         return 0
 
     repo = os.environ.get("GITHUB_REPO", "FathanARY/TingApp").strip() or "FathanARY/TingApp"
-    release = get_or_create_release(repo, tag, token)
+    release_notes = load_release_notes(repo_root, tag)
+    release = get_or_create_release(repo, tag, token, release_notes=release_notes)
     release_id = int(release["id"])
 
     uploaded_hashes: list[tuple[str, str]] = []

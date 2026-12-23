@@ -167,9 +167,17 @@ jobs:
             fi
             gh release upload "$TAG" build/release-apks/* --clobber
           else
-            gh release create "$TAG" build/release-apks/* \
-              --title "Ting! ${TAG}" \
-              --generate-notes
+            if [ -s RELEASE_NOTES.md ]; then
+              NOTES="$(sed "s/{version}/${TAG}/g" RELEASE_NOTES.md)"
+              gh release create "$TAG" build/release-apks/* \
+                --title "Ting! ${TAG}" \
+                --notes "${NOTES}" \
+                --generate-notes
+            else
+              gh release create "$TAG" build/release-apks/* \
+                --title "Ting! ${TAG}" \
+                --generate-notes
+            fi
           fi
 
       - name: Write Android APK install summary
