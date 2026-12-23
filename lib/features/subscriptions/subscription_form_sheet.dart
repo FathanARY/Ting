@@ -7,12 +7,15 @@ import 'package:uuid/uuid.dart';
 
 import '../../app/theme/ting_colors.dart';
 import '../../app/theme/ting_typography.dart';
+import '../../app/widgets/currency_picker_sheet.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/database/default_seeds.dart';
 import '../../core/database/ting_database.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/services/reminder_service.dart';
+import '../../core/utils/money_formatter.dart';
 
 /// Add / Edit Subscription bottom sheet matching Stitch `ting-add-subscription-clean.png`.
 Future<bool?> showSubscriptionFormSheet({
@@ -50,6 +53,7 @@ class _SubscriptionFormSheetState
   late TextEditingController _amountCtrl;
   late TextEditingController _nameCtrl;
   late TextEditingController _keywordCtrl;
+  late String _currency;
   late BillingCycle _cycle;
   late DateTime _nextBillingDate;
   late int _reminderDaysBefore;
@@ -62,8 +66,13 @@ class _SubscriptionFormSheetState
   void initState() {
     super.initState();
     final sub = widget.existing;
+    _currency = sub != null
+        ? CurrencyRegistry.normalizeCode(sub.currency)
+        : ref.read(baseCurrencyProvider);
     _amountCtrl = TextEditingController(
-      text: sub != null && sub.amount > 0 ? sub.amount.toString() : '',
+      text: sub != null && sub.amount > 0
+          ? MoneyFormatter.formatInputInitial(sub.amount, _currency)
+          : '',
     );
     _nameCtrl = TextEditingController(text: sub?.name ?? '');
     _keywordCtrl = TextEditingController(text: sub?.matchKeyword ?? '');
@@ -88,9 +97,32 @@ class _SubscriptionFormSheetState
     super.dispose();
   }
 
-  int get _amountInt {
-    final digits = _amountCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-    return int.tryParse(digits) ?? 0;
+  int get _amountInt =>
+      MoneyFormatter.parseInputToMinor(_amountCtrl.text, _currency) ?? 0;
+
+  Future<void> _pickCurrency() async {
+    FocusScope.of(context).unfocus();
+    final picked = await showCurrencyPickerSheet(
+      context: context,
+      selectedCode: _currency,
+      title: 'Billing Currency',
+    );
+    if (picked != null && picked != _currency && mounted) {
+      final oldMinor = _amountInt;
+      final oldSpec = CurrencyRegistry.of(_currency);
+      final newSpec = CurrencyRegistry.of(picked);
+      setState(() {
+        _currency = picked;
+        if (oldMinor > 0) {
+          final adjusted = oldSpec.decimalDigits == newSpec.decimalDigits
+              ? oldMinor
+              : (oldSpec.hasDecimals
+                  ? (oldMinor / oldSpec.minorFactor).round()
+                  : oldMinor * newSpec.minorFactor);
+          _amountCtrl.text = MoneyFormatter.formatInputInitial(adjusted, picked);
+        }
+      });
+    }
   }
 
   void _onNameChanged(String value) {
@@ -166,10 +198,48 @@ class _SubscriptionFormSheetState
             GestureDetector(
               onTap: _openAmountDialog,
               child: Center(
-                child: IdrHeroAmount(
+                child: MoneyHeroAmount(
                   amount: _amountInt,
+                  currency: _currency,
+                  onTapPrefix: _pickCurrency,
                   fontSize: 34,
                   prefixFontSize: 20,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: _pickCurrency,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.surfaceElevated,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: c.borderSubtle),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _currency,
+                        style: TingTypography.caption(
+                          c.textSecondary,
+                          weight: FontWeight.w600,
+                        ).copyWith(fontFeatures: TingTypography.tabularNums),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        LucideIcons.chevronDown,
+                        size: 13,
+                        color: c.textMuted,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -490,11 +560,12 @@ class _SubscriptionFormSheetState
   }
 
   Future<void> _openAmountDialog() async {
+    final spec = CurrencyRegistry.of(_currency);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => TingTextControllerHost(
-        initialTexts: [_amountInt > 0 ? _amountInt.toString() : ''],
+        initialTexts: [MoneyFormatter.formatInputInitial(_amountInt, _currency)],
         builder: (ctx, controllers) {
           final ctrl = controllers.first;
           final c = ctx.tingColors;
@@ -511,7 +582,7 @@ class _SubscriptionFormSheetState
               children: [
                 const TingSheetHandle(),
                 Text(
-                  'Billing Amount',
+                  'Billing Amount (${spec.code})',
                   style: TingTypography.screenTitle(c.textPrimary)
                       .copyWith(fontSize: 18),
                 ),
@@ -519,22 +590,30 @@ class _SubscriptionFormSheetState
                 TextField(
                   controller: ctrl,
                   autofocus: true,
-                  keyboardType: TextInputType.number,
+                  keyboardType:
+                      TextInputType.numberWithOptions(decimal: spec.hasDecimals),
                   style: TingTypography.sectionTitle(c.textPrimary).copyWith(
                     fontFeatures: TingTypography.tabularNums,
                   ),
                   decoration: InputDecoration(
-                    prefixText: 'Rp ',
+                    prefixText: spec.prefixWithSpacing,
                     prefixStyle: TingTypography.sectionTitle(c.textMuted),
-                    hintText: '120000',
+                    hintText: spec.hasDecimals ? '20.00' : '120000',
                   ),
                 ),
                 const SizedBox(height: 16),
                 TingPrimaryButton(
                   label: 'Set Amount',
                   onPressed: () {
-                    final digits = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-                    setState(() => _amountCtrl.text = digits);
+                    final parsed = MoneyFormatter.parseInputToMinor(
+                      ctrl.text,
+                      _currency,
+                    );
+                    setState(() {
+                      _amountCtrl.text = parsed != null && parsed > 0
+                          ? MoneyFormatter.formatInputInitial(parsed, _currency)
+                          : '';
+                    });
                     Navigator.of(ctx).pop();
                   },
                 ),
@@ -628,6 +707,7 @@ class _SubscriptionFormSheetState
         id: Value(widget.existing?.id ?? const Uuid().v4()),
         name: Value(_nameCtrl.text.trim()),
         amount: Value(_amountInt),
+        currency: Value(_currency),
         billingCycle: Value(_cycle.dbValue),
         nextBillingDate: Value(dueBoundary.toUtc().millisecondsSinceEpoch),
         reminderDaysBefore: Value(_reminderDaysBefore),

@@ -8,14 +8,16 @@ import '../../app/theme/ting_typography.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/database/default_seeds.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/services/background_worker.dart';
 import '../../core/services/custom_parser_service.dart';
+import '../../core/services/fx_rate_service.dart';
 import '../../core/services/ingestion_pipeline.dart';
 import '../../core/services/sample_data_service.dart';
 import '../../core/services/transaction_alert_service.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 import '../categories/categories_rules_screen.dart';
 import '../ingestion/android_notif_bridge.dart';
 import '../ingestion/android_notif_catalog.dart';
@@ -23,6 +25,7 @@ import '../ingestion/email_ingestor.dart';
 import '../ingestion/email_models.dart';
 import '../raw_logs/raw_logs_screen.dart';
 import 'backup_export_screen.dart';
+import 'currency_settings_screen.dart';
 import 'custom_parsers_screen.dart';
 import 'email_sync_screen.dart';
 import 'ios_quick_capture_screen.dart';
@@ -39,7 +42,8 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.tingColors;
     final ownerProfile = ref.watch(ownerProfileProvider);
-    final budget = ref.watch(monthlyBudgetIdrProvider).valueOrNull ?? 0;
+    final baseCurrency = ref.watch(baseCurrencyProvider);
+    final budget = ref.watch(monthlyBudgetInBaseCurrencyProvider);
     final reminderTime =
         ref.watch(reminderTimeConfigProvider).valueOrNull ?? '09:00';
     final txAlertsEnabled =
@@ -212,16 +216,38 @@ class SettingsScreen extends ConsumerWidget {
             child: Column(
               children: [
                 _SettingsRow(
+                  icon: LucideIcons.coins,
+                  title: 'Currency & Rates',
+                  subtitle: CurrencyRegistry.of(baseCurrency).name,
+                  trailing: Text(
+                    baseCurrency,
+                    style: TingTypography.body(
+                      c.textPrimary,
+                      weight: FontWeight.w600,
+                    ).copyWith(fontFeatures: TingTypography.tabularNums),
+                  ),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const CurrencySettingsScreen(),
+                      ),
+                    );
+                  },
+                ),
+                Divider(height: 1, indent: 58, color: c.borderSubtle),
+                _SettingsRow(
                   icon: LucideIcons.target,
                   title: 'Monthly Budget',
                   trailing: Text(
-                    budget > 0 ? IdrFormatter.format(budget) : 'Not set',
+                    budget > 0
+                        ? MoneyFormatter.format(budget, baseCurrency)
+                        : 'Not set',
                     style: TingTypography.body(
                       budget > 0 ? c.textPrimary : c.textMuted,
                       weight: FontWeight.w600,
                     ).copyWith(fontFeatures: TingTypography.tabularNums),
                   ),
-                  onTap: () => _editBudget(context, ref, budget),
+                  onTap: () => _editBudget(context, ref, budget, baseCurrency),
                 ),
                 Divider(height: 1, indent: 58, color: c.borderSubtle),
                 _SettingsRow(
@@ -449,12 +475,14 @@ class SettingsScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     int currentBudget,
+    String currency,
   ) async {
+    final spec = CurrencyRegistry.of(currency);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => TingTextControllerHost(
-        initialTexts: [currentBudget > 0 ? currentBudget.toString() : ''],
+        initialTexts: [MoneyFormatter.formatInputInitial(currentBudget, currency)],
         builder: (ctx, controllers) {
           final ctrl = controllers.first;
           final c = ctx.tingColors;
@@ -471,38 +499,41 @@ class SettingsScreen extends ConsumerWidget {
               children: [
                 const TingSheetHandle(),
                 Text(
-                  'Monthly Budget',
+                  'Monthly Budget (${spec.code})',
                   style: TingTypography.screenTitle(c.textPrimary)
                       .copyWith(fontSize: 18),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Whole Rupiah cap per month (0 to disable).',
+                  'Monthly cap in ${spec.name} (0 to disable).',
                   style: TingTypography.caption(c.textMuted),
                 ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: ctrl,
                   autofocus: true,
-                  keyboardType: TextInputType.number,
+                  keyboardType:
+                      TextInputType.numberWithOptions(decimal: spec.hasDecimals),
                   style: TingTypography.sectionTitle(c.textPrimary).copyWith(
                     fontFeatures: TingTypography.tabularNums,
                   ),
                   decoration: InputDecoration(
-                    prefixText: 'Rp ',
+                    prefixText: spec.prefixWithSpacing,
                     prefixStyle: TingTypography.sectionTitle(c.textMuted),
-                    hintText: '6000000',
+                    hintText: spec.hasDecimals ? '500.00' : '6000000',
                   ),
                 ),
                 const SizedBox(height: 16),
                 TingPrimaryButton(
                   label: 'Save Budget',
                   onPressed: () async {
-                    final digits = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-                    final parsed = int.tryParse(digits) ?? 0;
-                    await ref
-                        .read(databaseProvider)
-                        .setConfig(AppConfigKeys.monthlyBudgetIdr, '$parsed');
+                    final parsed =
+                        MoneyFormatter.parseInputToMinor(ctrl.text, currency) ??
+                            0;
+                    await ref.read(fxRateServiceProvider).setMonthlyBudget(
+                          amountMinor: parsed,
+                          currency: currency,
+                        );
                     if (ctx.mounted) Navigator.of(ctx).pop();
                   },
                 ),
@@ -599,6 +630,12 @@ class SettingsScreen extends ConsumerWidget {
         source: 'GoPay',
         method: CaptureMethod.androidNotif,
         text: 'GoPay: Pembayaran Rp 29.000 ke GoRide - Senayan berhasil.',
+      ),
+      (
+        label: 'OpenAI USD',
+        source: 'OpenAI',
+        method: CaptureMethod.email,
+        text: 'Your receipt from OpenAI: You paid \$20.00 for ChatGPT Plus.',
       ),
       (
         label: 'OTP (Ignored)',

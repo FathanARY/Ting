@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/ting_colors.dart';
 import '../../../app/theme/ting_typography.dart';
 import '../../../app/widgets/ting_primitives.dart';
-import '../../../core/utils/idr_formatter.dart';
+import '../../../core/models/currency.dart';
+import '../../../core/utils/money_formatter.dart';
 import '../dashboard_providers.dart';
 
 /// Daily Spending rounded bar chart via `fl_chart` matching `ting-dashboard-v4.png`.
@@ -17,11 +18,13 @@ class DailySpendingChartCard extends StatefulWidget {
     required this.selectedMonth,
     required this.buckets,
     required this.defaultHighlightIndex,
+    this.currency = CurrencyRegistry.defaultCode,
   });
 
   final DateTime selectedMonth;
   final List<DailySpendBucket> buckets;
   final int defaultHighlightIndex;
+  final String currency;
 
   @override
   State<DailySpendingChartCard> createState() => _DailySpendingChartCardState();
@@ -50,7 +53,8 @@ class _DailySpendingChartCardState extends State<DailySpendingChartCard> {
       0,
       (prev, b) => math.max(prev, b.amount),
     );
-    final niceMax = _computeNiceMax(maxAmount);
+    final niceMax =
+        MoneyFormatter.computeNiceAxisMax(maxAmount, widget.currency);
     final activeIndex = _touchedIndex ?? widget.defaultHighlightIndex;
     final activeBucket =
         (activeIndex >= 0 && activeIndex < widget.buckets.length)
@@ -91,7 +95,7 @@ class _DailySpendingChartCardState extends State<DailySpendingChartCard> {
                   border: Border.all(color: c.borderSubtle),
                 ),
                 child: Text(
-                  '$monthShort ${activeBucket.dayOfMonth} · ${IdrFormatter.format(activeBucket.amount)}',
+                  '$monthShort ${activeBucket.dayOfMonth} · ${MoneyFormatter.format(activeBucket.amount, widget.currency)}',
                   style: TingTypography.caption(
                     c.textPrimary,
                     weight: FontWeight.w600,
@@ -139,7 +143,10 @@ class _DailySpendingChartCardState extends State<DailySpendingChartCard> {
                         return Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: Text(
-                            IdrFormatter.formatCompactAxis(intVal),
+                            MoneyFormatter.formatCompactAxis(
+                              intVal,
+                              widget.currency,
+                            ),
                             textAlign: TextAlign.right,
                             style: TingTypography.caption(c.textMuted)
                                 .copyWith(fontSize: 11),
@@ -199,14 +206,5 @@ class _DailySpendingChartCardState extends State<DailySpendingChartCard> {
         ],
       ),
     );
-  }
-
-  int _computeNiceMax(int maxValue) {
-    if (maxValue <= 0) return 500000;
-    if (maxValue <= 200000) return 200000;
-    if (maxValue <= 500000) return 500000;
-    if (maxValue <= 1000000) return 1000000;
-    final millions = (maxValue / 500000).ceil() * 500000;
-    return millions;
   }
 }

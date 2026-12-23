@@ -9,8 +9,9 @@ import '../../app/widgets/capture_method_icon.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/database/ting_database.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 import 'transaction_detail_screen.dart';
 import 'widgets/category_override_sheet.dart';
 
@@ -52,6 +53,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   _InboxFilter _quickFilter = _InboxFilter.all;
   String? _filterCategoryId;
   String? _filterSourceApp;
+  String? _filterCurrency;
   CaptureMethod? _filterCaptureMethod;
   _DateRangePreset _dateRangePreset = _DateRangePreset.all;
   DateTimeRange? _customDateRange;
@@ -65,6 +67,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   bool get _hasAdvancedFilter =>
       _filterCategoryId != null ||
       _filterSourceApp != null ||
+      _filterCurrency != null ||
       _filterCaptureMethod != null ||
       _dateRangePreset != _DateRangePreset.all;
 
@@ -104,6 +107,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final allTxs =
         ref.watch(allTransactionsStreamProvider).valueOrNull ?? const [];
     final categoriesMap = ref.watch(categoriesByIdProvider);
+    final baseCurrency = ref.watch(baseCurrencyProvider);
+    final fxRates = ref.watch(fxRateTableProvider);
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
     final query = _searchCtrl.text.trim().toLowerCase();
 
@@ -112,6 +117,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         final catName = categoriesMap[tx.categoryId]?.name.toLowerCase() ?? '';
         final hit = tx.merchant.toLowerCase().contains(query) ||
             tx.sourceApp.toLowerCase().contains(query) ||
+            tx.currency.toLowerCase().contains(query) ||
             (tx.note?.toLowerCase().contains(query) ?? false) ||
             catName.contains(query);
         if (!hit) return false;
@@ -137,6 +143,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       if (_filterSourceApp != null && tx.sourceApp != _filterSourceApp) {
         return false;
       }
+      if (_filterCurrency != null &&
+          CurrencyRegistry.normalizeCode(tx.currency) != _filterCurrency) {
+        return false;
+      }
       if (_filterCaptureMethod != null &&
           CaptureMethod.fromDb(tx.captureMethod) != _filterCaptureMethod) {
         return false;
@@ -155,7 +165,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       return true;
     }).toList();
 
-    final groups = _groupByLocalDate(filtered);
+    final groups = _groupByLocalDate(
+      filtered,
+      baseCurrency: baseCurrency,
+      fxRates: fxRates,
+    );
 
     return SafeArea(
       bottom: false,
@@ -290,6 +304,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     label: _filterSourceApp!,
                     onRemove: () => setState(() => _filterSourceApp = null),
                   ),
+                if (_filterCurrency != null)
+                  _RemovableFilterTag(
+                    label: _filterCurrency!,
+                    onRemove: () => setState(() => _filterCurrency = null),
+                  ),
               ],
             ),
           ],
@@ -376,6 +395,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               _DateGroupSection(
                 group: groups[g],
                 categoriesMap: categoriesMap,
+                baseCurrency: baseCurrency,
+                fxRates: fxRates,
               ),
             ],
         ],
@@ -383,7 +404,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     );
   }
 
-  List<_DayGroup> _groupByLocalDate(List<Transaction> txs) {
+  List<_DayGroup> _groupByLocalDate(
+    List<Transaction> txs, {
+    required String baseCurrency,
+    required FxRateTable fxRates,
+  }) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
@@ -403,7 +428,14 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       final items = map[day]!;
       var net = 0;
       for (final tx in items) {
-        net += tx.type == 'income' ? tx.amount : -tx.amount;
+        final effective = fxRates.effectiveAmountIn(
+          amountMinor: tx.amount,
+          currency: tx.currency,
+          targetCurrency: baseCurrency,
+          settledAmount: tx.settledAmount,
+          settledCurrency: tx.settledCurrency,
+        );
+        net += tx.type == 'income' ? effective : -effective;
       }
       final String title;
       if (day == today) {
@@ -427,6 +459,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         ref.read(categoriesStreamProvider).valueOrNull ?? const [];
     final availableSources = {
       ...allTxs.map((t) => t.sourceApp),
+    }.toList()
+      ..sort();
+    final availableCurrencies = {
+      ...allTxs.map((t) => CurrencyRegistry.normalizeCode(t.currency)),
     }.toList()
       ..sort();
 
@@ -463,6 +499,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                               setState(() {
                                 _filterCategoryId = null;
                                 _filterSourceApp = null;
+                                _filterCurrency = null;
                                 _filterCaptureMethod = null;
                                 _dateRangePreset = _DateRangePreset.all;
                                 _customDateRange = null;
@@ -693,6 +730,50 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                           }).toList(),
                         ),
                       ],
+                      if (availableCurrencies.length > 1) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          'Currency',
+                          style: TingTypography.caption(c.textMuted),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: availableCurrencies.map((code) {
+                            final active = _filterCurrency == code;
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () {
+                                setState(() {
+                                  _filterCurrency = active ? null : code;
+                                });
+                                setModalState(() {});
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: active ? c.primary : c.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: active ? c.primary : c.borderSubtle,
+                                  ),
+                                ),
+                                child: Text(
+                                  code,
+                                  style: TingTypography.caption(
+                                    active ? c.onPrimary : c.textPrimary,
+                                    weight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
                       const SizedBox(height: 20),
                       TingPrimaryButton(
                         label: 'Done',
@@ -726,10 +807,14 @@ class _DateGroupSection extends StatelessWidget {
   const _DateGroupSection({
     required this.group,
     required this.categoriesMap,
+    required this.baseCurrency,
+    required this.fxRates,
   });
 
   final _DayGroup group;
   final Map<String, Category> categoriesMap;
+  final String baseCurrency;
+  final FxRateTable fxRates;
 
   @override
   Widget build(BuildContext context) {
@@ -752,7 +837,7 @@ class _DateGroupSection extends StatelessWidget {
               ),
               const Spacer(),
               Text(
-                IdrFormatter.formatNet(group.netTotal),
+                MoneyFormatter.formatNet(group.netTotal, baseCurrency),
                 style: TingTypography.caption(
                   totalPositive ? c.semanticSafe : c.textMuted,
                   weight: FontWeight.w600,
@@ -776,6 +861,8 @@ class _DateGroupSection extends StatelessWidget {
                 _TransactionRow(
                   transaction: group.items[i],
                   category: categoriesMap[group.items[i].categoryId],
+                  baseCurrency: baseCurrency,
+                  fxRates: fxRates,
                 ),
               ],
             ],
@@ -793,16 +880,37 @@ class _TransactionRow extends StatelessWidget {
   const _TransactionRow({
     required this.transaction,
     required this.category,
+    required this.baseCurrency,
+    required this.fxRates,
   });
 
   final Transaction transaction;
   final Category? category;
+  final String baseCurrency;
+  final FxRateTable fxRates;
 
   @override
   Widget build(BuildContext context) {
     final c = context.tingColors;
     final isExpense =
         TransactionType.fromDb(transaction.type) == TransactionType.expense;
+    final txCurr = CurrencyRegistry.normalizeCode(transaction.currency);
+    final showConverted = txCurr != baseCurrency;
+    final convertedMinor = showConverted
+        ? fxRates.effectiveAmountIn(
+            amountMinor: transaction.amount,
+            currency: txCurr,
+            targetCurrency: baseCurrency,
+            settledAmount: transaction.settledAmount,
+            settledCurrency: transaction.settledCurrency,
+          )
+        : transaction.amount;
+    final isExactConverted = fxRates.isExactIn(
+      currency: txCurr,
+      targetCurrency: baseCurrency,
+      settledAmount: transaction.settledAmount,
+      settledCurrency: transaction.settledCurrency,
+    );
     final captureMethod = CaptureMethod.fromDb(transaction.captureMethod);
     final microIcon = captureMethodMicroIcon(captureMethod);
     final localTime = DateFormat('HH:mm').format(
@@ -873,15 +981,32 @@ class _TransactionRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              // Right: tabular IDR amount
-              Text(
-                IdrFormatter.formatSigned(
-                  transaction.amount,
-                  isExpense: isExpense,
-                ),
-                style: TingTypography.rowAmount(
-                  isExpense ? c.textPrimary : c.semanticSafe,
-                ),
+              // Right: tabular original amount + muted converted line when foreign
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    MoneyFormatter.formatSigned(
+                      transaction.amount,
+                      txCurr,
+                      isExpense: isExpense,
+                    ),
+                    style: TingTypography.rowAmount(
+                      isExpense ? c.textPrimary : c.semanticSafe,
+                    ),
+                  ),
+                  if (showConverted) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '${isExactConverted ? '' : '≈ '}${MoneyFormatter.formatSigned(convertedMinor, baseCurrency, isExpense: isExpense)}',
+                      style: TingTypography.caption(c.textMuted).copyWith(
+                        fontSize: 11.5,
+                        fontFeatures: TingTypography.tabularNums,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),

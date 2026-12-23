@@ -12,7 +12,7 @@ import '../../core/database/database_provider.dart';
 import '../../core/database/ting_database.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/services/ingestion_pipeline.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 import '../settings/custom_parsers_screen.dart';
 import '../transactions/transaction_detail_screen.dart';
 import '../transactions/widgets/quick_entry_sheet.dart';
@@ -509,7 +509,7 @@ class _RawLogCard extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '${linkedTransaction!.merchant} · ${IdrFormatter.formatSigned(linkedTransaction!.amount, isExpense: linkedTransaction!.type == 'expense')}',
+                      '${linkedTransaction!.merchant} · ${MoneyFormatter.formatSigned(linkedTransaction!.amount, linkedTransaction!.currency, isExpense: linkedTransaction!.type == 'expense')}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TingTypography.caption(c.textMuted),

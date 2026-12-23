@@ -4,13 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/ting_colors.dart';
 import '../../app/theme/ting_typography.dart';
+import '../../app/widgets/currency_picker_sheet.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/models/raw_input.dart';
 import '../../core/parser/custom_parser_rule.dart';
 import '../../core/parser/transaction_parser.dart';
 import '../../core/services/custom_parser_service.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 
 /// Custom Parsers management screen (`Settings → Data → Custom Parsers`).
 class CustomParsersScreen extends ConsumerWidget {
@@ -234,6 +235,7 @@ class _CustomParserEditorScreenState
 
   late _BuilderMode _mode;
   late CustomParserTypeMode _typeMode;
+  String? _defaultCurrency;
   bool _saving = false;
 
   @override
@@ -245,6 +247,7 @@ class _CustomParserEditorScreenState
 
     _mode = (r != null && !r.isGuided) ? _BuilderMode.regex : _BuilderMode.guided;
     _typeMode = r?.typeMode ?? CustomParserTypeMode.auto;
+    _defaultCurrency = r?.defaultCurrency;
 
     _nameCtrl = TextEditingController(
       text: r?.name ?? (defaultSource.isNotEmpty ? '$defaultSource Parser' : ''),
@@ -302,6 +305,7 @@ class _CustomParserEditorScreenState
       sourceContains: _triggerCtrl.text.trim(),
       pattern: _effectivePattern,
       typeMode: _typeMode,
+      defaultCurrency: _defaultCurrency,
       priority: widget.existingRule?.priority ?? 20,
       enabled: widget.existingRule?.enabled ?? true,
       isGuided: _mode == _BuilderMode.guided,
@@ -419,6 +423,52 @@ class _CustomParserEditorScreenState
                           selected: _typeMode,
                           onChanged: (next) =>
                               setState(() => _typeMode = next),
+                        ),
+                        const SizedBox(height: 14),
+                        _FieldLabel('Default Currency'),
+                        const SizedBox(height: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () async {
+                            final picked = await showCurrencyPickerSheet(
+                              context: context,
+                              selectedCode: _defaultCurrency ?? 'Auto',
+                              title: 'Rule Currency',
+                              allowAuto: true,
+                            );
+                            if (picked != null && mounted) {
+                              setState(() {
+                                _defaultCurrency =
+                                    picked == 'Auto' ? null : picked;
+                              });
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.surfaceElevated,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _defaultCurrency ?? 'Auto-detect',
+                                    style: TingTypography.body(c.textPrimary),
+                                  ),
+                                ),
+                                Icon(
+                                  LucideIcons.chevronDown,
+                                  size: 16,
+                                  color: c.textMuted,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -676,8 +726,8 @@ class _LiveTestResultBanner extends StatelessWidget {
             : LucideIcons.info,
         iconColor: matchedByCustomRule ? c.semanticSafe : c.semanticWarning,
         title: matchedByCustomRule
-            ? 'Matched · ${IdrFormatter.formatSigned(tx.amount, isExpense: isExpense)}'
-            : 'Matched by built-in parser · ${IdrFormatter.formatSigned(tx.amount, isExpense: isExpense)}',
+            ? 'Matched · ${MoneyFormatter.formatSigned(tx.amount, tx.currency, isExpense: isExpense)}'
+            : 'Matched by built-in parser · ${MoneyFormatter.formatSigned(tx.amount, tx.currency, isExpense: isExpense)}',
         subtitle: '${tx.merchant} · ${tx.sourceApp}',
       );
     }

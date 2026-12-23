@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/models/currency.dart';
+import '../../core/utils/money_formatter.dart';
 import '../theme/ting_colors.dart';
 import '../theme/ting_typography.dart';
 import 'category_icon_registry.dart';
-import '../../core/utils/idr_formatter.dart';
 
 /// Standard Level-1 OLED card (`#14171A`, 20px radius, 1px hairline border, zero drop shadow).
 class TingCard extends StatelessWidget {
@@ -98,7 +99,95 @@ class CategorySquircle extends StatelessWidget {
   }
 }
 
-/// Centered hero IDR numeral with muted smaller `Rp` prefix (e.g. `Rp 4.285.000`).
+/// Centered hero monetary numeral with muted smaller currency prefix
+/// (e.g. `Rp 4.285.000`, `$1,250.50`, `S$420.00`).
+///
+/// When [onTapPrefix] is provided (e.g. Dashboard Hero), tapping the muted
+/// currency prefix opens the quick Base Currency switcher without adding chrome.
+class MoneyHeroAmount extends StatelessWidget {
+  const MoneyHeroAmount({
+    super.key,
+    required this.amount,
+    this.currency = CurrencyRegistry.defaultCode,
+    this.signPrefix = '',
+    this.prefixText,
+    this.displayNumberOverride,
+    this.onTapPrefix,
+    this.amountColor,
+    this.prefixColor,
+    this.fontSize = 36,
+    this.prefixFontSize = 20,
+    this.suffixText,
+  });
+
+  final int amount;
+  final String currency;
+  final String signPrefix;
+  final String? prefixText;
+  final String? displayNumberOverride;
+  final VoidCallback? onTapPrefix;
+  final Color? amountColor;
+  final Color? prefixColor;
+  final double fontSize;
+  final double prefixFontSize;
+  final String? suffixText;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.tingColors;
+    final spec = CurrencyRegistry.of(currency);
+    final effectivePrefix = prefixText ?? '$signPrefix${spec.symbol}';
+    final formattedNum = displayNumberOverride ??
+        MoneyFormatter.formatNumber(amount, spec.code);
+
+    Widget prefixWidget = Text(
+      effectivePrefix,
+      style: TingTypography.heroPrefix(prefixColor ?? c.textMuted)
+          .copyWith(fontSize: prefixFontSize),
+    );
+    if (onTapPrefix != null) {
+      prefixWidget = Semantics(
+        button: true,
+        label: 'Switch currency (${spec.code})',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTapPrefix,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: prefixWidget,
+          ),
+        ),
+      );
+    }
+
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          prefixWidget,
+          SizedBox(width: spec.spaceAfterSymbol || onTapPrefix != null ? 6 : 3),
+          Text(
+            formattedNum,
+            style: TingTypography.heroAmount(amountColor ?? c.textPrimary)
+                .copyWith(fontSize: fontSize),
+          ),
+          if (suffixText != null) ...[
+            const SizedBox(width: 4),
+            Text(
+              suffixText!,
+              style: TingTypography.body(c.textMuted),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Legacy IDR wrapper over [MoneyHeroAmount] for backwards compatibility.
 class IdrHeroAmount extends StatelessWidget {
   const IdrHeroAmount({
     super.key,
@@ -121,34 +210,15 @@ class IdrHeroAmount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.tingColors;
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Text(
-            prefixText,
-            style: TingTypography.heroPrefix(prefixColor ?? c.textMuted)
-                .copyWith(fontSize: prefixFontSize),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            IdrFormatter.formatNumber(amount),
-            style: TingTypography.heroAmount(amountColor ?? c.textPrimary)
-                .copyWith(fontSize: fontSize),
-          ),
-          if (suffixText != null) ...[
-            const SizedBox(width: 4),
-            Text(
-              suffixText!,
-              style: TingTypography.body(c.textMuted),
-            ),
-          ],
-        ],
-      ),
+    return MoneyHeroAmount(
+      amount: amount,
+      currency: CurrencyRegistry.defaultCode,
+      prefixText: prefixText,
+      amountColor: amountColor,
+      prefixColor: prefixColor,
+      fontSize: fontSize,
+      prefixFontSize: prefixFontSize,
+      suffixText: suffixText,
     );
   }
 }

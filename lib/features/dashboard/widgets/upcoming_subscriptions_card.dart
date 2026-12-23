@@ -7,9 +7,10 @@ import '../../../app/theme/ting_typography.dart';
 import '../../../app/widgets/ting_primitives.dart';
 import '../../../core/database/database_provider.dart';
 import '../../../core/database/default_seeds.dart';
+import '../../../core/models/currency.dart';
 import '../../../core/models/domain_enums.dart';
 import '../../../core/parser/subscription_matcher.dart';
-import '../../../core/utils/idr_formatter.dart';
+import '../../../core/utils/money_formatter.dart';
 
 /// Compact Dashboard Upcoming Subscriptions Card (PRD F1 & docs/DESIGN.md).
 /// Displays up to 3 renewals due within the next 14 days plus total monthly fixed cost.
@@ -27,6 +28,8 @@ class UpcomingSubscriptionsCard extends ConsumerWidget {
     final allSubs =
         ref.watch(subscriptionsStreamProvider).valueOrNull ?? const [];
     final categoriesById = ref.watch(categoriesByIdProvider);
+    final baseCurrency = ref.watch(baseCurrencyProvider);
+    final fxRates = ref.watch(fxRateTableProvider);
 
     final activeSubs = allSubs.where((s) => s.isActive).toList();
     if (activeSubs.isEmpty) {
@@ -34,18 +37,21 @@ class UpcomingSubscriptionsCard extends ConsumerWidget {
     }
 
     final now = DateTime.now();
-    final monthlyTotal = SubscriptionMatcher.totalMonthlyFixedCost(
+    final monthlyTotal = SubscriptionMatcher.totalMonthlyFixedCostInCurrency(
       activeSubs.map(
         (s) => SubscriptionSpec(
           id: s.id,
           name: s.name,
           amount: s.amount,
+          currency: s.currency,
           billingCycle: BillingCycle.fromDb(s.billingCycle),
           nextBillingDateMs: s.nextBillingDate,
           reminderDaysBefore: s.reminderDaysBefore,
           isActive: s.isActive,
         ),
       ),
+      targetCurrency: baseCurrency,
+      fxRates: fxRates,
     );
 
     final dueSoon = activeSubs.where((s) {
@@ -75,7 +81,7 @@ class UpcomingSubscriptionsCard extends ConsumerWidget {
                 ),
               ),
               Text(
-                '${IdrFormatter.format(monthlyTotal)}/mo',
+                '${MoneyFormatter.format(monthlyTotal, baseCurrency)}/mo',
                 style: TingTypography.caption(
                   c.textMuted,
                   weight: FontWeight.w600,
@@ -151,9 +157,23 @@ class UpcomingSubscriptionsCard extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        IdrFormatter.format(sub.amount),
-                        style: TingTypography.rowAmount(c.textPrimary),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            MoneyFormatter.format(sub.amount, sub.currency),
+                            style: TingTypography.rowAmount(c.textPrimary),
+                          ),
+                          if (CurrencyRegistry.normalizeCode(sub.currency) !=
+                              baseCurrency)
+                            Text(
+                              '≈ ${MoneyFormatter.format(fxRates.convertMinor(amountMinor: sub.amount, fromCurrency: sub.currency, toCurrency: baseCurrency), baseCurrency)}',
+                              style: TingTypography.caption(c.textMuted).copyWith(
+                                fontSize: 11,
+                                fontFeatures: TingTypography.tabularNums,
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   );

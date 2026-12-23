@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/ting_colors.dart';
 import '../../app/theme/ting_typography.dart';
+import '../../app/widgets/currency_picker_sheet.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/database/database_provider.dart';
-import '../../core/database/default_seeds.dart';
+import '../../core/models/currency.dart';
+import '../../core/services/fx_rate_service.dart';
 import '../../core/services/sample_data_service.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 import 'dashboard_providers.dart';
 import 'widgets/budget_card.dart';
 import 'widgets/category_breakdown_card.dart';
@@ -33,7 +35,8 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.tingColors;
     final summary = ref.watch(dashboardSummaryProvider);
-    final budget = ref.watch(monthlyBudgetIdrProvider).valueOrNull ?? 0;
+    final baseCurrency = summary.currency;
+    final budget = ref.watch(monthlyBudgetInBaseCurrencyProvider);
     final failedCount = ref.watch(failedRawLogCountProvider).valueOrNull ?? 0;
 
     return SafeArea(
@@ -62,7 +65,12 @@ class DashboardScreen extends ConsumerWidget {
                       .copyWith(fontSize: 13),
                 ),
                 const SizedBox(height: 4),
-                IdrHeroAmount(amount: summary.totalSpent),
+                MoneyHeroAmount(
+                  amount: summary.totalSpent,
+                  currency: baseCurrency,
+                  onTapPrefix: () =>
+                      _quickSwitchBaseCurrency(context, ref, baseCurrency),
+                ),
                 const SizedBox(height: 16),
                 TingSegmentedControl<DashboardTimeframe>(
                   items: const [
@@ -94,8 +102,10 @@ class DashboardScreen extends ConsumerWidget {
           MonthlyBudgetCard(
             monthSpent: summary.monthSpent,
             monthlyBudget: budget,
+            currency: baseCurrency,
             selectedMonth: summary.selectedMonth,
-            onTapEditBudget: () => _showEditBudgetSheet(context, ref, budget),
+            onTapEditBudget: () =>
+                _showEditBudgetSheet(context, ref, budget, baseCurrency),
           ),
           const SizedBox(height: 14),
 
@@ -128,11 +138,12 @@ class DashboardScreen extends ConsumerWidget {
                         alignment: Alignment.centerLeft,
                         child: Text(
                           summary.totalIncome > 0
-                              ? IdrFormatter.formatSigned(
+                              ? MoneyFormatter.formatSigned(
                                   summary.totalIncome,
+                                  baseCurrency,
                                   isExpense: false,
                                 )
-                              : 'Rp 0',
+                              : MoneyFormatter.format(0, baseCurrency),
                           style: TingTypography.sectionTitle(
                             summary.totalIncome > 0
                                 ? c.semanticSafe
@@ -164,7 +175,10 @@ class DashboardScreen extends ConsumerWidget {
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          IdrFormatter.formatNet(summary.netCashflow),
+                          MoneyFormatter.formatNet(
+                            summary.netCashflow,
+                            baseCurrency,
+                          ),
                           style: TingTypography.sectionTitle(
                             summary.netCashflow < 0
                                 ? c.semanticDanger
@@ -204,10 +218,14 @@ class DashboardScreen extends ConsumerWidget {
               selectedMonth: summary.selectedMonth,
               buckets: summary.dailyBuckets,
               defaultHighlightIndex: summary.highlightedDayIndex,
+              currency: baseCurrency,
             ),
             if (summary.categoryBreakdown.isNotEmpty) ...[
               const SizedBox(height: 16),
-              CategoryBreakdownCard(slices: summary.categoryBreakdown),
+              CategoryBreakdownCard(
+                slices: summary.categoryBreakdown,
+                currency: baseCurrency,
+              ),
             ],
           ],
           if ((ref.watch(subscriptionsStreamProvider).valueOrNull ?? const [])
@@ -222,16 +240,38 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _quickSwitchBaseCurrency(
+    BuildContext context,
+    WidgetRef ref,
+    String currentCode,
+  ) async {
+    final picked = await showCurrencyPickerSheet(
+      context: context,
+      selectedCode: currentCode,
+      title: 'Base Currency',
+      subtitle: 'Totals, charts, and budget convert to this currency.',
+    );
+    if (picked != null && picked != currentCode) {
+      await ref.read(fxRateServiceProvider).setBaseCurrency(picked);
+    }
+  }
+
   Future<void> _showEditBudgetSheet(
     BuildContext context,
     WidgetRef ref,
     int currentBudget,
+    String currency,
   ) async {
+    final spec = CurrencyRegistry.of(currency);
+    final initialText = MoneyFormatter.formatInputInitial(
+      currentBudget,
+      currency,
+    );
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => TingTextControllerHost(
-        initialTexts: [currentBudget > 0 ? currentBudget.toString() : ''],
+        initialTexts: [initialText],
         builder: (ctx, controllers) {
           final controller = controllers.first;
           final c = ctx.tingColors;
@@ -248,39 +288,43 @@ class DashboardScreen extends ConsumerWidget {
               children: [
                 const TingSheetHandle(),
                 Text(
-                  'Monthly Budget',
+                  'Monthly Budget (${spec.code})',
                   style: TingTypography.screenTitle(c.textPrimary)
                       .copyWith(fontSize: 18),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Whole Rupiah limit per month (0 to disable).',
+                  'Monthly spending limit in ${spec.name} (0 to disable).',
                   style: TingTypography.caption(c.textMuted),
                 ),
                 const SizedBox(height: 16),
                 TextField(
                   controller: controller,
                   autofocus: true,
-                  keyboardType: TextInputType.number,
+                  keyboardType:
+                      TextInputType.numberWithOptions(decimal: spec.hasDecimals),
                   style: TingTypography.sectionTitle(c.textPrimary).copyWith(
                     fontFeatures: TingTypography.tabularNums,
                   ),
                   decoration: InputDecoration(
-                    prefixText: 'Rp ',
+                    prefixText: spec.prefixWithSpacing,
                     prefixStyle: TingTypography.sectionTitle(c.textMuted),
-                    hintText: '6000000',
+                    hintText: spec.hasDecimals ? '500.00' : '6000000',
                   ),
                 ),
                 const SizedBox(height: 18),
                 TingPrimaryButton(
                   label: 'Save Budget',
                   onPressed: () async {
-                    final digits =
-                        controller.text.replaceAll(RegExp(r'[^0-9]'), '');
-                    final parsed = int.tryParse(digits) ?? 0;
-                    await ref
-                        .read(databaseProvider)
-                        .setConfig(AppConfigKeys.monthlyBudgetIdr, '$parsed');
+                    final parsed = MoneyFormatter.parseInputToMinor(
+                          controller.text,
+                          currency,
+                        ) ??
+                        0;
+                    await ref.read(fxRateServiceProvider).setMonthlyBudget(
+                          amountMinor: parsed,
+                          currency: currency,
+                        );
                     if (ctx.mounted) Navigator.of(ctx).pop();
                   },
                 ),

@@ -9,9 +9,10 @@ import '../../core/database/database_provider.dart';
 import '../../core/database/default_seeds.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/services/background_worker.dart';
+import '../../core/services/fx_rate_service.dart';
 import '../../core/services/reminder_service.dart';
 import '../../core/services/transaction_alert_service.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/ingestion/android_notif_bridge.dart';
 import '../../features/ingestion/email_ingestor.dart';
@@ -60,6 +61,7 @@ class _TingShellState extends ConsumerState<TingShell>
                 '09:00';
         await BackgroundWorker.scheduleDailyReminders(reminderTime);
         ref.read(emailIngestorProvider).syncIfStale();
+        ref.read(fxRateServiceProvider).maybeAutoRefreshIfEnabled();
         _initShareSheetListener();
       } catch (_) {
         // Never allow background/platform setup issues to block onboarding UI.
@@ -125,7 +127,7 @@ class _TingShellState extends ConsumerState<TingShell>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Saved ${outcome.merchant} · ${IdrFormatter.formatSigned(outcome.amount, isExpense: outcome.type == TransactionType.expense)}',
+              'Saved ${outcome.merchant} · ${MoneyFormatter.formatSigned(outcome.amount, outcome.currency, isExpense: outcome.type == TransactionType.expense)}',
             ),
             action: outcome.transactionId == null
                 ? null
@@ -172,6 +174,7 @@ class _TingShellState extends ConsumerState<TingShell>
         await showQuickEntrySheet(
           context: context,
           initialAmount: outcome.amount,
+          initialCurrency: outcome.currency,
           initialMerchant: outcome.merchant,
           initialSource: outcome.sourceApp,
           initialNote: outcome.rawText.replaceAll('\n', ' ').trim(),
@@ -202,6 +205,7 @@ class _TingShellState extends ConsumerState<TingShell>
       ref.read(androidNotifBridgeProvider).drainPendingQueue();
       ref.read(iosShortcutBridgeProvider).drainPendingInputs();
       ref.read(emailIngestorProvider).syncIfStale();
+      ref.read(fxRateServiceProvider).maybeAutoRefreshIfEnabled();
     }
   }
 

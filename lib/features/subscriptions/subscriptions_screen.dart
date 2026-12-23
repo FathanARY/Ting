@@ -11,10 +11,11 @@ import '../../app/widgets/ting_primitives.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/database/default_seeds.dart';
 import '../../core/database/ting_database.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/parser/subscription_matcher.dart';
 import '../../core/services/background_worker.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 import 'subscription_form_sheet.dart';
 
 /// Subscriptions Tab (F3) strictly matching Stitch `ting-subscriptions-clean.png`.
@@ -27,6 +28,8 @@ class SubscriptionsScreen extends ConsumerWidget {
     final allSubs =
         ref.watch(subscriptionsStreamProvider).valueOrNull ?? const [];
     final categoriesById = ref.watch(categoriesByIdProvider);
+    final baseCurrency = ref.watch(baseCurrencyProvider);
+    final fxRates = ref.watch(fxRateTableProvider);
     final reminderTime =
         ref.watch(reminderTimeConfigProvider).valueOrNull ?? '09:00';
 
@@ -35,12 +38,13 @@ class SubscriptionsScreen extends ConsumerWidget {
     final pausedSubs = allSubs.where((s) => !s.isActive).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
-    final monthlyFixedCost = SubscriptionMatcher.totalMonthlyFixedCost(
+    final monthlyFixedCost = SubscriptionMatcher.totalMonthlyFixedCostInCurrency(
       activeSubs.map(
         (s) => SubscriptionSpec(
           id: s.id,
           name: s.name,
           amount: s.amount,
+          currency: s.currency,
           billingCycle: BillingCycle.fromDb(s.billingCycle),
           nextBillingDateMs: s.nextBillingDate,
           reminderDaysBefore: s.reminderDaysBefore,
@@ -50,6 +54,8 @@ class SubscriptionsScreen extends ConsumerWidget {
           lastRemindedAtMs: s.lastRemindedAt,
         ),
       ),
+      targetCurrency: baseCurrency,
+      fxRates: fxRates,
     );
 
     final defaultRemindDays = activeSubs.isNotEmpty
@@ -117,7 +123,10 @@ class SubscriptionsScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.baseline,
                   textBaseline: TextBaseline.alphabetic,
                   children: [
-                    IdrHeroAmount(amount: monthlyFixedCost),
+                    MoneyHeroAmount(
+                      amount: monthlyFixedCost,
+                      currency: baseCurrency,
+                    ),
                     const SizedBox(width: 4),
                     Text(
                       '/mo',
@@ -186,6 +195,8 @@ class SubscriptionsScreen extends ConsumerWidget {
                   subscription: activeSubs[i],
                   category: categoriesById[activeSubs[i].categoryId ??
                       DefaultCategoryIds.subscriptions],
+                  baseCurrency: baseCurrency,
+                  fxRates: fxRates,
                   onTap: () => showSubscriptionFormSheet(
                     context: context,
                     existing: activeSubs[i],
@@ -249,6 +260,7 @@ class SubscriptionsScreen extends ConsumerWidget {
         TransactionsCompanion.insert(
           id: txId,
           amount: sub.amount,
+          currency: Value(sub.currency),
           type: TransactionType.expense.dbValue,
           merchant: sub.name,
           categoryId: Value(sub.categoryId ?? DefaultCategoryIds.subscriptions),
@@ -332,12 +344,16 @@ class _SubscriptionCard extends StatelessWidget {
   const _SubscriptionCard({
     required this.subscription,
     required this.category,
+    required this.baseCurrency,
+    required this.fxRates,
     required this.onTap,
     required this.onMarkPaid,
   });
 
   final Subscription subscription;
   final Category? category;
+  final String baseCurrency;
+  final FxRateTable fxRates;
   final VoidCallback onTap;
   final VoidCallback onMarkPaid;
 
@@ -411,9 +427,23 @@ class _SubscriptionCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      IdrFormatter.format(subscription.amount),
+                      MoneyFormatter.format(
+                        subscription.amount,
+                        subscription.currency,
+                      ),
                       style: TingTypography.rowAmount(c.textPrimary),
                     ),
+                    if (CurrencyRegistry.normalizeCode(subscription.currency) !=
+                        baseCurrency) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        '≈ ${MoneyFormatter.format(fxRates.convertMinor(amountMinor: subscription.amount, fromCurrency: subscription.currency, toCurrency: baseCurrency), baseCurrency)}',
+                        style: TingTypography.caption(c.textMuted).copyWith(
+                          fontSize: 11,
+                          fontFeatures: TingTypography.tabularNums,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -519,7 +549,7 @@ class _PausedSubscriptionRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            IdrFormatter.format(subscription.amount),
+            MoneyFormatter.format(subscription.amount, subscription.currency),
             style: TingTypography.rowAmount(c.textMuted),
           ),
         ],

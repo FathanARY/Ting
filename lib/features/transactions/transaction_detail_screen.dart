@@ -7,10 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme/ting_colors.dart';
 import '../../app/theme/ting_typography.dart';
 import '../../app/widgets/capture_method_icon.dart';
+import '../../app/widgets/currency_picker_sheet.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/database/database_provider.dart';
 import '../../core/database/ting_database.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
+import '../../core/utils/money_formatter.dart';
 
 /// Transaction Detail & Edit screen strictly matching `ting-tx-detail-clean.png`.
 /// Zero technical jargon (no SHA-256 hash labels or status chips).
@@ -30,6 +33,9 @@ class TransactionDetailScreen extends ConsumerStatefulWidget {
 class _TransactionDetailScreenState
     extends ConsumerState<TransactionDetailScreen> {
   late int _amount;
+  late String _currency;
+  int? _settledAmount;
+  String? _settledCurrency;
   late TransactionType _type;
   late TextEditingController _merchantCtrl;
   late TextEditingController _noteCtrl;
@@ -44,6 +50,11 @@ class _TransactionDetailScreenState
   void initState() {
     super.initState();
     _amount = widget.transaction.amount;
+    _currency = CurrencyRegistry.normalizeCode(widget.transaction.currency);
+    _settledAmount = widget.transaction.settledAmount;
+    _settledCurrency = widget.transaction.settledCurrency != null
+        ? CurrencyRegistry.normalizeCode(widget.transaction.settledCurrency)
+        : null;
     _type = TransactionType.fromDb(widget.transaction.type);
     _merchantCtrl = TextEditingController(text: widget.transaction.merchant);
     _noteCtrl = TextEditingController(text: widget.transaction.note ?? '');
@@ -79,6 +90,19 @@ class _TransactionDetailScreenState
         ref.watch(categoriesStreamProvider).valueOrNull ?? const [];
     final subscriptions =
         ref.watch(subscriptionsStreamProvider).valueOrNull ?? const [];
+    final baseCurrency = ref.watch(baseCurrencyProvider);
+    final fxRates = ref.watch(fxRateTableProvider);
+    final isForeign = _currency != baseCurrency;
+    final effectiveInBase = fxRates.effectiveAmountIn(
+      amountMinor: _amount,
+      currency: _currency,
+      targetCurrency: baseCurrency,
+      settledAmount: _settledAmount,
+      settledCurrency: _settledCurrency,
+    );
+    final hasExactSettledInBase = _settledAmount != null &&
+        _settledAmount! > 0 &&
+        _settledCurrency == baseCurrency;
     final linkedSub = widget.transaction.subscriptionId == null
         ? null
         : subscriptions.cast<Subscription?>().firstWhere(
@@ -154,9 +178,11 @@ class _TransactionDetailScreenState
                         const SizedBox(height: 6),
                         GestureDetector(
                           onTap: _editAmountDialog,
-                          child: IdrHeroAmount(
+                          child: MoneyHeroAmount(
                             amount: _amount,
-                            prefixText: isExpense ? '-Rp' : '+Rp',
+                            currency: _currency,
+                            signPrefix: isExpense ? '-' : '+',
+                            onTapPrefix: _pickCurrency,
                             prefixColor:
                                 isExpense ? c.textMuted : c.semanticSafe,
                             amountColor:
@@ -165,6 +191,17 @@ class _TransactionDetailScreenState
                             prefixFontSize: 20,
                           ),
                         ),
+                        if (isForeign) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            hasExactSettledInBase
+                                ? 'Billed ${MoneyFormatter.formatSigned(effectiveInBase, baseCurrency, isExpense: isExpense)}'
+                                : '≈ ${MoneyFormatter.formatSigned(effectiveInBase, baseCurrency, isExpense: isExpense)}',
+                            style: TingTypography.caption(c.textMuted).copyWith(
+                              fontFeatures: TingTypography.tabularNums,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         Row(
                           mainAxisSize: MainAxisSize.min,
@@ -218,6 +255,73 @@ class _TransactionDetailScreenState
                             ),
                           ),
                         ),
+                        Divider(height: 1, color: c.borderSubtle),
+                        _DetailRow(
+                          label: 'Currency',
+                          onTap: _pickCurrency,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CurrencyCodeBadge(code: _currency, compact: true),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  CurrencyRegistry.of(_currency).name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TingTypography.body(c.textPrimary),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                LucideIcons.chevronRight,
+                                size: 15,
+                                color: c.textMuted,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (isForeign) ...[
+                          Divider(height: 1, color: c.borderSubtle),
+                          _DetailRow(
+                            label: 'Billed ($baseCurrency)',
+                            onTap: () => _editSettledAmountDialog(
+                              baseCurrency,
+                              effectiveInBase,
+                              hasExactSettledInBase,
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    hasExactSettledInBase
+                                        ? MoneyFormatter.format(
+                                            _settledAmount!,
+                                            baseCurrency,
+                                          )
+                                        : '≈ ${MoneyFormatter.format(effectiveInBase, baseCurrency)} (Auto)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TingTypography.body(
+                                      hasExactSettledInBase
+                                          ? c.textPrimary
+                                          : c.textMuted,
+                                    ).copyWith(
+                                      fontFeatures: TingTypography.tabularNums,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  LucideIcons.chevronRight,
+                                  size: 15,
+                                  color: c.textMuted,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         Divider(height: 1, color: c.borderSubtle),
                         _DetailRow(
                           label: 'Category',
@@ -395,20 +499,151 @@ class _TransactionDetailScreenState
     }
   }
 
+  Future<void> _pickCurrency() async {
+    final picked = await showCurrencyPickerSheet(
+      context: context,
+      selectedCode: _currency,
+      title: 'Transaction Currency',
+    );
+    if (picked != null && picked != _currency && mounted) {
+      final oldSpec = CurrencyRegistry.of(_currency);
+      final newSpec = CurrencyRegistry.of(picked);
+      // Preserve human-entered major number when toggling between 0-decimal and 2-decimal currencies
+      final adjustedAmount = oldSpec.decimalDigits == newSpec.decimalDigits
+          ? _amount
+          : (oldSpec.hasDecimals
+              ? (_amount / oldSpec.minorFactor).round()
+              : _amount * newSpec.minorFactor);
+      setState(() {
+        _currency = picked;
+        if (adjustedAmount > 0) _amount = adjustedAmount;
+        if (_settledCurrency == picked) {
+          _settledAmount = null;
+          _settledCurrency = null;
+        }
+      });
+    }
+  }
+
+  Future<void> _editSettledAmountDialog(
+    String baseCurrency,
+    int currentEffectiveInBase,
+    bool hasOverride,
+  ) async {
+    final spec = CurrencyRegistry.of(baseCurrency);
+    final initialText = hasOverride
+        ? MoneyFormatter.formatInputInitial(_settledAmount!, baseCurrency)
+        : MoneyFormatter.formatInputInitial(
+            currentEffectiveInBase,
+            baseCurrency,
+          );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => TingTextControllerHost(
+        initialTexts: [initialText],
+        builder: (ctx, controllers) {
+          final ctrl = controllers.first;
+          final c = ctx.tingColors;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              0,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TingSheetHandle(),
+                Text(
+                  'Actual Billed Amount ($baseCurrency)',
+                  style: TingTypography.screenTitle(c.textPrimary)
+                      .copyWith(fontSize: 18),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Optional exact amount charged by your bank or card instead of estimated FX.',
+                  style: TingTypography.caption(c.textMuted),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType:
+                      TextInputType.numberWithOptions(decimal: spec.hasDecimals),
+                  style: TingTypography.sectionTitle(c.textPrimary).copyWith(
+                    fontFeatures: TingTypography.tabularNums,
+                  ),
+                  decoration: InputDecoration(
+                    prefixText: spec.prefixWithSpacing,
+                    prefixStyle: TingTypography.sectionTitle(c.textMuted),
+                    hintText: spec.hasDecimals ? '20.00' : '328450',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TingPrimaryButton(
+                  label: 'Save Exact Billed Amount',
+                  onPressed: () {
+                    final parsed = MoneyFormatter.parseInputToMinor(
+                      ctrl.text,
+                      baseCurrency,
+                    );
+                    if (parsed != null && parsed > 0) {
+                      setState(() {
+                        _settledAmount = parsed;
+                        _settledCurrency = baseCurrency;
+                      });
+                    }
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+                if (hasOverride) ...[
+                  const SizedBox(height: 8),
+                  Center(
+                    child: TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _settledAmount = null;
+                          _settledCurrency = null;
+                        });
+                        Navigator.of(ctx).pop();
+                      },
+                      child: Text(
+                        'Revert to Auto FX Rate',
+                        style: TingTypography.caption(
+                          c.textSecondary,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _editAmountDialog() async {
+    final spec = CurrencyRegistry.of(_currency);
     final updated = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => _SingleFieldSheet(
-        title: 'Amount (IDR)',
-        initialText: _amount.toString(),
-        hintText: '50000',
-        keyboardType: TextInputType.number,
-        prefixText: 'Rp ',
+        title: 'Amount (${spec.code})',
+        initialText: MoneyFormatter.formatInputInitial(_amount, _currency),
+        hintText: spec.hasDecimals ? '19.99' : '50000',
+        keyboardType:
+            TextInputType.numberWithOptions(decimal: spec.hasDecimals),
+        prefixText: spec.prefixWithSpacing,
       ),
     );
     if (updated != null && mounted) {
-      final parsed = int.tryParse(updated.replaceAll(RegExp(r'[^0-9]'), ''));
+      final parsed = MoneyFormatter.parseInputToMinor(updated, _currency);
       if (parsed != null && parsed > 0) {
         setState(() => _amount = parsed);
       }
@@ -570,6 +805,9 @@ class _TransactionDetailScreenState
           widget.transaction.id,
           TransactionsCompanion(
             amount: Value(_amount),
+            currency: Value(_currency),
+            settledAmount: Value(_settledAmount),
+            settledCurrency: Value(_settledCurrency),
             type: Value(_type.dbValue),
             merchant: Value(
               _merchantCtrl.text.trim().isEmpty

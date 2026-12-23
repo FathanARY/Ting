@@ -11,7 +11,7 @@ import '../../../app/widgets/ting_primitives.dart';
 import '../../../core/database/database_provider.dart';
 import '../../../core/database/ting_database.dart';
 import '../../../core/models/domain_enums.dart';
-import '../../../core/utils/idr_formatter.dart';
+import '../../../core/utils/money_formatter.dart';
 
 /// 1-Tap Category Override Bottom Sheet matching `ting-category-override-v2.png`.
 /// Triggered directly by tapping a transaction row's 40x40 category squircle.
@@ -59,8 +59,9 @@ class _CategoryOverrideSheetState
         );
     final isExpense =
         TransactionType.fromDb(widget.transaction.type) == TransactionType.expense;
-    final amountText = IdrFormatter.formatSigned(
+    final amountText = MoneyFormatter.formatSigned(
       widget.transaction.amount,
+      widget.transaction.currency,
       isExpense: isExpense,
     );
 

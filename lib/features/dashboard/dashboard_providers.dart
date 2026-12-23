@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/database_provider.dart';
 import '../../core/database/ting_database.dart';
+import '../../core/models/currency.dart';
 import '../../core/models/domain_enums.dart';
 
 enum DashboardTimeframe {
@@ -24,9 +25,10 @@ final dashboardTimeframeProvider = StateProvider<DashboardTimeframe>(
   (ref) => DashboardTimeframe.month,
 );
 
-/// Aggregated integer-IDR metrics for the active Dashboard month & timeframe.
+/// Aggregated metrics in the active Base Currency (integer minor units).
 class DashboardSummary {
   const DashboardSummary({
+    required this.currency,
     required this.selectedMonth,
     required this.timeframe,
     required this.totalSpent,
@@ -40,6 +42,7 @@ class DashboardSummary {
     required this.transactionCount,
   });
 
+  final String currency;
   final DateTime selectedMonth;
   final DashboardTimeframe timeframe;
 
@@ -51,7 +54,7 @@ class DashboardSummary {
   final int totalIncome;
   final int netCashflow;
 
-  /// Daily expense sums (1-indexed day of month -> integer IDR).
+  /// Daily expense sums (1-indexed day of month -> integer minor units of [currency]).
   final List<DailySpendBucket> dailyBuckets;
   final int daysInDisplayRange;
   final int highlightedDayIndex;
@@ -88,6 +91,8 @@ final dashboardSummaryProvider = Provider<DashboardSummary>((ref) {
   final timeframe = ref.watch(dashboardTimeframeProvider);
   final allTxs = ref.watch(allTransactionsStreamProvider).valueOrNull ?? const [];
   final categoriesMap = ref.watch(categoriesByIdProvider);
+  final baseCurrency = ref.watch(baseCurrencyProvider);
+  final fxRates = ref.watch(fxRateTableProvider);
 
   final now = DateTime.now();
   final isCurrentMonth =
@@ -151,22 +156,29 @@ final dashboardSummaryProvider = Provider<DashboardSummary>((ref) {
     final localDt =
         DateTime.fromMillisecondsSinceEpoch(tx.timestamp, isUtc: true).toLocal();
     final isExpense = TransactionType.fromDb(tx.type) == TransactionType.expense;
+    final convertedAmount = fxRates.effectiveAmountIn(
+      amountMinor: tx.amount,
+      currency: tx.currency,
+      targetCurrency: baseCurrency,
+      settledAmount: tx.settledAmount,
+      settledCurrency: tx.settledCurrency,
+    );
 
     if (isExpense) {
-      monthSpent += tx.amount;
+      monthSpent += convertedAmount;
       if (localDt.day >= 1 && localDt.day <= displayEndDay) {
-        dailySums[localDt.day - 1] += tx.amount;
+        dailySums[localDt.day - 1] += convertedAmount;
       }
     }
 
     if (!inActiveTimeframe(localDt)) continue;
 
     if (isExpense) {
-      totalSpent += tx.amount;
+      totalSpent += convertedAmount;
       final catId = tx.categoryId ?? 'transfer_other';
-      catTotals[catId] = (catTotals[catId] ?? 0) + tx.amount;
+      catTotals[catId] = (catTotals[catId] ?? 0) + convertedAmount;
     } else {
-      totalIncome += tx.amount;
+      totalIncome += convertedAmount;
     }
   }
 
@@ -193,6 +205,7 @@ final dashboardSummaryProvider = Provider<DashboardSummary>((ref) {
   }).toList();
 
   return DashboardSummary(
+    currency: CurrencyRegistry.normalizeCode(baseCurrency),
     selectedMonth: selectedMonth,
     timeframe: timeframe,
     totalSpent: totalSpent,

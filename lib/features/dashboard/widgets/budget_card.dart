@@ -3,7 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/ting_colors.dart';
 import '../../../app/theme/ting_typography.dart';
 import '../../../app/widgets/ting_primitives.dart';
-import '../../../core/utils/idr_formatter.dart';
+import '../../../core/models/currency.dart';
+import '../../../core/utils/money_formatter.dart';
 
 /// Monthly Budget health card per docs/DESIGN.md.
 /// - `<80%`: calm dark card (`#14171A`) + Mint progress bar.
@@ -17,12 +18,14 @@ class MonthlyBudgetCard extends StatelessWidget {
     required this.monthlyBudget,
     required this.selectedMonth,
     required this.onTapEditBudget,
+    this.currency = CurrencyRegistry.defaultCode,
   });
 
   final int monthSpent;
   final int monthlyBudget;
   final DateTime selectedMonth;
   final VoidCallback onTapEditBudget;
+  final String currency;
 
   @override
   Widget build(BuildContext context) {
@@ -101,8 +104,8 @@ class MonthlyBudgetCard extends StatelessWidget {
     final dailyPace = remaining > 0 ? remaining ~/ remainingDays : 0;
 
     final leftLabel = remaining >= 0
-        ? '${IdrFormatter.format(remaining)} left · ${IdrFormatter.format(monthlyBudget)}'
-        : 'Over by ${IdrFormatter.format(remaining.abs())} · ${IdrFormatter.format(monthlyBudget)}';
+        ? '${MoneyFormatter.format(remaining, currency)} left · ${MoneyFormatter.format(monthlyBudget, currency)}'
+        : 'Over by ${MoneyFormatter.format(remaining.abs(), currency)} · ${MoneyFormatter.format(monthlyBudget, currency)}';
 
     return TingCard(
       onTap: onTapEditBudget,
@@ -155,7 +158,7 @@ class MonthlyBudgetCard extends StatelessWidget {
               if (remaining > 0) ...[
                 const SizedBox(width: 8),
                 Text(
-                  '~${IdrFormatter.format(dailyPace)}/day',
+                  '~${MoneyFormatter.format(dailyPace, currency)}/day',
                   style: TingTypography.caption(c.textMuted),
                 ),
               ],

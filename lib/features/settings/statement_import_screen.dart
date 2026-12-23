@@ -5,10 +5,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/ting_colors.dart';
 import '../../app/theme/ting_typography.dart';
+import '../../app/widgets/currency_picker_sheet.dart';
 import '../../app/widgets/ting_primitives.dart';
 import '../../core/models/domain_enums.dart';
 import '../../core/parser/statement_parser.dart';
-import '../../core/utils/idr_formatter.dart';
+import '../../core/utils/money_formatter.dart';
 import '../ingestion/statement_importer.dart';
 
 enum _PreviewFilter { all, newOnly, duplicatesOnly, selfTransfersOnly }
@@ -55,6 +56,7 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
   StatementLoadOutcome? _outcome;
   List<StatementImportCandidate> _candidates = const [];
   String _selectedBank = 'Auto';
+  String _selectedCurrency = 'Auto';
   _PreviewFilter _filter = _PreviewFilter.all;
 
   @override
@@ -77,6 +79,8 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
         widget.file,
         password: password,
         sourceBankOverride: _selectedBank == 'Auto' ? null : _selectedBank,
+        currencyOverride:
+            _selectedCurrency == 'Auto' ? null : _selectedCurrency,
       );
       if (!mounted) return;
       setState(() {
@@ -116,6 +120,7 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
       table: current.table,
       overrideMapping: nextMapping,
       sourceBankOverride: _selectedBank == 'Auto' ? null : _selectedBank,
+      currencyOverride: _selectedCurrency == 'Auto' ? null : _selectedCurrency,
     );
     if (!mounted) return;
     setState(() {
@@ -392,6 +397,44 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
                             ),
                           ),
                         ),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: _openCurrencyPicker,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _selectedCurrency == 'Auto'
+                                      ? (outcome?.detectedCurrency ?? 'IDR')
+                                      : _selectedCurrency,
+                                  style: TingTypography.caption(
+                                    c.textPrimary,
+                                    weight: FontWeight.w600,
+                                  ).copyWith(
+                                    fontFeatures: TingTypography.tabularNums,
+                                  ),
+                                ),
+                                const SizedBox(width: 3),
+                                Icon(
+                                  LucideIcons.chevronDown,
+                                  size: 13,
+                                  color: c.textMuted,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                         const Spacer(),
                         if (totalCount > 0)
                           TextButton(
@@ -561,6 +604,24 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openCurrencyPicker() async {
+    final picked = await showCurrencyPickerSheet(
+      context: context,
+      selectedCode: _selectedCurrency,
+      title: 'Statement Currency',
+      allowAuto: true,
+    );
+    if (picked == null || picked == _selectedCurrency || !mounted) return;
+    setState(() => _selectedCurrency = picked);
+    final current = _outcome;
+    if (current != null && current.isTabular) {
+      await _reapplyMapping(current.mapping!);
+    } else {
+      final pwd = _passwordCtrl.text.trim();
+      await _loadStatement(password: pwd.isEmpty ? null : pwd);
+    }
   }
 
   Future<void> _openBankPicker() async {
@@ -867,7 +928,11 @@ class _CandidateTile extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Text(
-            IdrFormatter.formatSigned(item.amount, isExpense: isExpense),
+            MoneyFormatter.formatSigned(
+              item.amount,
+              item.currency,
+              isExpense: isExpense,
+            ),
             style: TingTypography.rowAmount(
               isExpense
                   ? (item.selected ? c.textPrimary : c.textMuted)

@@ -9,22 +9,25 @@ import 'package:uuid/uuid.dart';
 import '../../../app/theme/ting_colors.dart';
 import '../../../app/theme/ting_typography.dart';
 import '../../../app/widgets/capture_method_icon.dart';
+import '../../../app/widgets/currency_picker_sheet.dart';
 import '../../../app/widgets/ting_primitives.dart';
 import '../../../core/database/database_provider.dart';
 import '../../../core/database/default_seeds.dart';
 import '../../../core/database/ting_database.dart';
+import '../../../core/models/currency.dart';
 import '../../../core/models/domain_enums.dart';
 import '../../../core/models/raw_input.dart';
 import '../../../core/parser/auto_categorizer.dart';
-import '../../../core/utils/idr_formatter.dart';
+import '../../../core/utils/money_formatter.dart';
 import '../../ingestion/share_ocr_ingestor.dart';
 import '../transaction_detail_screen.dart';
 
 /// Manual Quick Entry Bottom Sheet matching `ting-quick-entry-clean.png`.
-/// Features a custom IDR `000` numeric keypad and live auto-category matching.
+/// Features an inline Currency selector, adaptive `000` / `.` keypad, and live auto-category matching.
 Future<bool?> showQuickEntrySheet({
   required BuildContext context,
   int initialAmount = 0,
+  String? initialCurrency,
   TransactionType initialType = TransactionType.expense,
   String initialMerchant = '',
   String initialSource = 'Cash',
@@ -38,6 +41,7 @@ Future<bool?> showQuickEntrySheet({
     useSafeArea: true,
     builder: (_) => _QuickEntrySheet(
       initialAmount: initialAmount,
+      initialCurrency: initialCurrency,
       initialType: initialType,
       initialMerchant: initialMerchant,
       initialSource: initialSource,
@@ -51,6 +55,7 @@ Future<bool?> showQuickEntrySheet({
 class _QuickEntrySheet extends ConsumerStatefulWidget {
   const _QuickEntrySheet({
     required this.initialAmount,
+    this.initialCurrency,
     required this.initialType,
     required this.initialMerchant,
     required this.initialSource,
@@ -60,6 +65,7 @@ class _QuickEntrySheet extends ConsumerStatefulWidget {
   });
 
   final int initialAmount;
+  final String? initialCurrency;
   final TransactionType initialType;
   final String initialMerchant;
   final String initialSource;
@@ -74,7 +80,8 @@ class _QuickEntrySheet extends ConsumerStatefulWidget {
 class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   static const _categorizer = AutoCategorizer();
 
-  late String _amountDigits;
+  late String _currency;
+  late String _amountInput;
   late TransactionType _type;
   late TextEditingController _merchantCtrl;
   late TextEditingController _noteCtrl;
@@ -91,8 +98,12 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   @override
   void initState() {
     super.initState();
-    _amountDigits =
-        widget.initialAmount > 0 ? widget.initialAmount.toString() : '';
+    _currency = widget.initialCurrency != null
+        ? CurrencyRegistry.normalizeCode(widget.initialCurrency)
+        : ref.read(baseCurrencyProvider);
+    _amountInput = widget.initialAmount > 0
+        ? MoneyFormatter.formatInputInitial(widget.initialAmount, _currency)
+        : '';
     _type = widget.initialType;
     _merchantCtrl = TextEditingController(text: widget.initialMerchant);
     _noteCtrl = TextEditingController(text: widget.initialNote);
@@ -112,26 +123,96 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
     super.dispose();
   }
 
-  int get _amountInt => int.tryParse(_amountDigits) ?? 0;
+  CurrencySpec get _currencySpec => CurrencyRegistry.of(_currency);
+
+  int get _amountMinor =>
+      MoneyFormatter.parseInputToMinor(_amountInput, _currency) ?? 0;
+
+  String get _liveDisplayNumber {
+    final spec = _currencySpec;
+    if (!spec.hasDecimals) {
+      return MoneyFormatter.formatNumber(_amountMinor, _currency);
+    }
+    if (_amountInput.isEmpty) {
+      return MoneyFormatter.formatNumber(0, _currency);
+    }
+    final dotIdx = _amountInput.indexOf('.');
+    if (dotIdx == -1) {
+      final wholeInt = int.tryParse(_amountInput) ?? 0;
+      return MoneyFormatter.formatNumber(wholeInt, 'IDR')
+          .replaceAll('.', spec.thousandsSeparator);
+    }
+    final wholeRaw = _amountInput.substring(0, dotIdx);
+    final fracRaw = _amountInput.substring(dotIdx + 1);
+    final wholeInt = int.tryParse(wholeRaw) ?? 0;
+    final wholeFormatted = MoneyFormatter.formatNumber(wholeInt, 'IDR')
+        .replaceAll('.', spec.thousandsSeparator);
+    return '$wholeFormatted${spec.decimalSeparator}$fracRaw';
+  }
 
   void _appendKey(String key) {
-    if (_amountDigits.length >= 11) return; // Cap at 99 billion IDR safely
+    final spec = _currencySpec;
     setState(() {
-      if (_amountDigits.isEmpty && (key == '0' || key == '000')) {
+      if (!spec.hasDecimals) {
+        if (_amountInput.length >= 11) return;
+        if (_amountInput.isEmpty && (key == '0' || key == '000')) {
+          return;
+        }
+        final candidate = '$_amountInput$key';
+        if (candidate.length <= 11) {
+          _amountInput = candidate;
+        }
         return;
       }
-      final candidate = '$_amountDigits$key';
-      if (candidate.length <= 11) {
-        _amountDigits = candidate;
+
+      // Decimal currency input (max 2 fractional digits).
+      if (key == '.') {
+        if (_amountInput.contains('.')) return;
+        _amountInput = _amountInput.isEmpty ? '0.' : '$_amountInput.';
+        return;
+      }
+
+      final dotIdx = _amountInput.indexOf('.');
+      if (dotIdx != -1) {
+        final fracLen = _amountInput.length - dotIdx - 1;
+        if (fracLen >= spec.decimalDigits) return;
+        _amountInput = '$_amountInput$key';
+        return;
+      }
+
+      if (_amountInput.length >= 9) return;
+      if (_amountInput == '0') {
+        _amountInput = key;
+      } else {
+        _amountInput = '$_amountInput$key';
       }
     });
   }
 
   void _backspace() {
-    if (_amountDigits.isEmpty) return;
+    if (_amountInput.isEmpty) return;
     setState(() {
-      _amountDigits = _amountDigits.substring(0, _amountDigits.length - 1);
+      _amountInput = _amountInput.substring(0, _amountInput.length - 1);
     });
+  }
+
+  Future<void> _pickCurrency() async {
+    FocusScope.of(context).unfocus();
+    final picked = await showCurrencyPickerSheet(
+      context: context,
+      selectedCode: _currency,
+      title: 'Transaction Currency',
+    );
+    if (picked != null && picked != _currency && mounted) {
+      final nextSpec = CurrencyRegistry.of(picked);
+      setState(() {
+        _currency = picked;
+        if (!nextSpec.hasDecimals && _amountInput.contains('.')) {
+          _amountInput = _amountInput.split('.').first;
+          if (_amountInput == '0') _amountInput = '';
+        }
+      });
+    }
   }
 
   void _onMerchantChanged(
@@ -281,17 +362,59 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
             ),
             const SizedBox(height: 18),
 
-            // Centered large IDR display.
+            // Centered large monetary display + inline currency switcher chip.
             GestureDetector(
               onTap: () => FocusScope.of(context).unfocus(),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: IdrHeroAmount(
-                  amount: _amountInt,
-                  amountColor: _type == TransactionType.income && _amountInt > 0
-                      ? c.semanticSafe
-                      : c.textPrimary,
-                ),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: MoneyHeroAmount(
+                      amount: _amountMinor,
+                      currency: _currency,
+                      displayNumberOverride: _liveDisplayNumber,
+                      onTapPrefix: _pickCurrency,
+                      amountColor:
+                          _type == TransactionType.income && _amountMinor > 0
+                              ? c.semanticSafe
+                              : c.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: _pickCurrency,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.surfaceElevated,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: c.borderSubtle),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _currency,
+                            style: TingTypography.caption(
+                              c.textSecondary,
+                              weight: FontWeight.w600,
+                            ).copyWith(fontFeatures: TingTypography.tabularNums),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            LucideIcons.chevronDown,
+                            size: 13,
+                            color: c.textMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 16),
@@ -455,10 +578,11 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
               ),
             ],
 
-            // Custom IDR Keypad (hides cleanly when OS text keyboard is open).
+            // Adaptive Keypad (000 for zero-decimal, . for 2-decimal; hides when OS keyboard is open).
             if (!keyboardOpen) ...[
               const SizedBox(height: 14),
-              _IdrKeypad(
+              _MoneyKeypad(
+                decimalMode: _currencySpec.hasDecimals,
                 onKey: _appendKey,
                 onBackspace: _backspace,
               ),
@@ -467,7 +591,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
             const SizedBox(height: 14),
             TingPrimaryButton(
               label: _saving ? 'Saving...' : 'Save Transaction',
-              enabled: !_saving && _amountInt > 0,
+              enabled: !_saving && _amountMinor > 0,
               onPressed: _save,
             ),
           ],
@@ -619,7 +743,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   }
 
   Future<void> _save() async {
-    if (_amountInt <= 0) return;
+    if (_amountMinor <= 0) return;
     setState(() => _saving = true);
 
     final db = ref.read(databaseProvider);
@@ -634,7 +758,8 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
       await db.insertTransaction(
         TransactionsCompanion.insert(
           id: txId,
-          amount: _amountInt,
+          amount: _amountMinor,
+          currency: Value(_currency),
           type: _type.dbValue,
           merchant: merchant,
           note: Value(note.isEmpty ? null : note),
@@ -783,7 +908,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
           messenger.showSnackBar(
             SnackBar(
               content: Text(
-                'Saved ${outcome.merchant} · ${IdrFormatter.formatSigned(outcome.amount, isExpense: outcome.type == TransactionType.expense)}',
+                'Saved ${outcome.merchant} · ${MoneyFormatter.formatSigned(outcome.amount, outcome.currency, isExpense: outcome.type == TransactionType.expense)}',
               ),
               action: outcome.transactionId == null
                   ? null
@@ -831,8 +956,12 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
         case ShareOcrOutcomeKind.needsReview:
           // Pre-fill this Quick Entry sheet so user completes partial OCR cleanly.
           setState(() {
+            _currency = CurrencyRegistry.normalizeCode(outcome.currency);
             if (outcome.amount > 0) {
-              _amountDigits = outcome.amount.toString();
+              _amountInput = MoneyFormatter.formatInputInitial(
+                outcome.amount,
+                _currency,
+              );
             }
             if (outcome.merchant.isNotEmpty) {
               _merchantCtrl.text = outcome.merchant;
@@ -891,23 +1020,25 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   }
 }
 
-class _IdrKeypad extends StatelessWidget {
-  const _IdrKeypad({
+class _MoneyKeypad extends StatelessWidget {
+  const _MoneyKeypad({
+    required this.decimalMode,
     required this.onKey,
     required this.onBackspace,
   });
 
+  final bool decimalMode;
   final ValueChanged<String> onKey;
   final VoidCallback onBackspace;
 
   @override
   Widget build(BuildContext context) {
     final c = context.tingColors;
-    const rows = [
-      ['1', '2', '3'],
-      ['4', '5', '6'],
-      ['7', '8', '9'],
-      ['000', '0', 'BACK'],
+    final rows = [
+      const ['1', '2', '3'],
+      const ['4', '5', '6'],
+      const ['7', '8', '9'],
+      [decimalMode ? '.' : '000', '0', 'BACK'],
     ];
 
     return Column(

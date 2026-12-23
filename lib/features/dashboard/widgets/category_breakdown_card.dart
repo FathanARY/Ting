@@ -4,18 +4,21 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/ting_colors.dart';
 import '../../../app/theme/ting_typography.dart';
 import '../../../app/widgets/ting_primitives.dart';
-import '../../../core/utils/idr_formatter.dart';
+import '../../../core/models/currency.dart';
+import '../../../core/utils/money_formatter.dart';
 import '../dashboard_providers.dart';
 
 /// Stacked thin-ring Donut chart + full-width category legend per `ting-dashboard-v4.png`.
-/// Ensures zero category label truncation and zero multi-line IDR wrapping.
+/// Ensures zero category label truncation and zero multi-line amount wrapping.
 class CategoryBreakdownCard extends StatelessWidget {
   const CategoryBreakdownCard({
     super.key,
     required this.slices,
+    this.currency = CurrencyRegistry.defaultCode,
   });
 
   final List<CategorySpendSlice> slices;
+  final String currency;
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +70,7 @@ class CategoryBreakdownCard extends StatelessWidget {
           const SizedBox(height: 22),
           for (var i = 0; i < displaySlices.length; i++) ...[
             if (i > 0) const SizedBox(height: 12),
-            _CategoryLegendRow(slice: displaySlices[i]),
+            _CategoryLegendRow(slice: displaySlices[i], currency: currency),
           ],
         ],
       ),
@@ -76,9 +79,13 @@ class CategoryBreakdownCard extends StatelessWidget {
 }
 
 class _CategoryLegendRow extends StatelessWidget {
-  const _CategoryLegendRow({required this.slice});
+  const _CategoryLegendRow({
+    required this.slice,
+    required this.currency,
+  });
 
   final CategorySpendSlice slice;
+  final String currency;
 
   @override
   Widget build(BuildContext context) {
@@ -113,7 +120,7 @@ class _CategoryLegendRow extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         Text(
-          IdrFormatter.format(slice.amount),
+          MoneyFormatter.format(slice.amount, currency),
           style: TingTypography.body(c.textPrimary, weight: FontWeight.w600)
               .copyWith(fontFeatures: TingTypography.tabularNums),
         ),
