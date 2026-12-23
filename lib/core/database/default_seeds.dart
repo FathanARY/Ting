@@ -19,7 +19,14 @@ class DefaultCategoryIds {
 class AppConfigKeys {
   const AppConfigKeys._();
 
-  static const String monthlyBudgetIdr = 'monthly_budget_idr';
+  static const String baseCurrency = 'base_currency'; // ISO-4217 e.g. 'IDR', 'USD'
+  static const String monthlyBudgetAmount = 'monthly_budget_amount';
+  static const String monthlyBudgetCurrency = 'monthly_budget_currency';
+  static const String monthlyBudgetIdr = 'monthly_budget_idr'; // legacy v1 fallback
+  static const String fxRatesJson = 'fx_rates_json';
+  static const String fxManualOverridesJson = 'fx_manual_overrides_json';
+  static const String fxAutoRefreshEnabled = 'fx_auto_refresh_enabled'; // 'true' | 'false'
+  static const String fxLastSyncAt = 'fx_last_sync_at'; // UTC epoch ms
   static const String themeMode = 'theme_mode'; // 'dark' | 'light' | 'system'
   static const String reminderTime = 'reminder_time'; // e.g. '09:00'
   static const String transactionAlertsEnabled = 'transaction_alerts_enabled'; // 'true' | 'false'
@@ -204,8 +211,28 @@ class DefaultSeeds {
 
   static List<AppConfigsCompanion> configs(int nowMs) => [
         AppConfigsCompanion.insert(
+          key: AppConfigKeys.baseCurrency,
+          value: 'IDR',
+          updatedAt: nowMs,
+        ),
+        AppConfigsCompanion.insert(
+          key: AppConfigKeys.monthlyBudgetAmount,
+          value: '0',
+          updatedAt: nowMs,
+        ),
+        AppConfigsCompanion.insert(
+          key: AppConfigKeys.monthlyBudgetCurrency,
+          value: 'IDR',
+          updatedAt: nowMs,
+        ),
+        AppConfigsCompanion.insert(
           key: AppConfigKeys.monthlyBudgetIdr,
           value: '0',
+          updatedAt: nowMs,
+        ),
+        AppConfigsCompanion.insert(
+          key: AppConfigKeys.fxAutoRefreshEnabled,
+          value: 'false',
           updatedAt: nowMs,
         ),
         AppConfigsCompanion.insert(

@@ -22,13 +22,54 @@ class TingDatabase extends _$TingDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
           await seedDefaults();
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.addColumn(transactions, transactions.currency);
+            await m.addColumn(transactions, transactions.settledAmount);
+            await m.addColumn(transactions, transactions.settledCurrency);
+            await m.addColumn(subscriptions, subscriptions.currency);
+            await m.createIndex(idxTransactionsTypeTimestamp);
+
+            final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+            final legacyBudget =
+                (await getConfig(AppConfigKeys.monthlyBudgetIdr)) ?? '0';
+            await batch((b) {
+              b.insertAll(
+                appConfigs,
+                [
+                  AppConfigsCompanion.insert(
+                    key: AppConfigKeys.baseCurrency,
+                    value: 'IDR',
+                    updatedAt: nowMs,
+                  ),
+                  AppConfigsCompanion.insert(
+                    key: AppConfigKeys.monthlyBudgetAmount,
+                    value: legacyBudget,
+                    updatedAt: nowMs,
+                  ),
+                  AppConfigsCompanion.insert(
+                    key: AppConfigKeys.monthlyBudgetCurrency,
+                    value: 'IDR',
+                    updatedAt: nowMs,
+                  ),
+                  AppConfigsCompanion.insert(
+                    key: AppConfigKeys.fxAutoRefreshEnabled,
+                    value: 'false',
+                    updatedAt: nowMs,
+                  ),
+                ],
+                mode: InsertMode.insertOrIgnore,
+              );
+            });
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
@@ -100,6 +141,24 @@ class TingDatabase extends _$TingDatabase {
           ..where(
             (t) =>
                 t.amount.equals(amount) &
+                t.type.equals(type) &
+                t.timestamp.isBiggerOrEqualValue(minTimestampMs) &
+                t.timestamp.isSmallerOrEqualValue(maxTimestampMs),
+          )
+          ..orderBy([(t) => OrderingTerm.asc(t.timestamp)]))
+        .get();
+  }
+
+  /// Queries all transactions matching [type] within `[minTimestampMs, maxTimestampMs]`
+  /// for both same-currency and cross-currency Tier-2 deduplication.
+  Future<List<Transaction>> findTransactionsInTimeWindow({
+    required String type,
+    required int minTimestampMs,
+    required int maxTimestampMs,
+  }) {
+    return (select(transactions)
+          ..where(
+            (t) =>
                 t.type.equals(type) &
                 t.timestamp.isBiggerOrEqualValue(minTimestampMs) &
                 t.timestamp.isSmallerOrEqualValue(maxTimestampMs),

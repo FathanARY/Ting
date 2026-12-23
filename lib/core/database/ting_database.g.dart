@@ -27,6 +27,40 @@ class $TransactionsTable extends Transactions
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _currencyMeta = const VerificationMeta(
+    'currency',
+  );
+  @override
+  late final GeneratedColumn<String> currency = GeneratedColumn<String>(
+    'currency',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('IDR'),
+  );
+  static const VerificationMeta _settledAmountMeta = const VerificationMeta(
+    'settledAmount',
+  );
+  @override
+  late final GeneratedColumn<int> settledAmount = GeneratedColumn<int>(
+    'settled_amount',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _settledCurrencyMeta = const VerificationMeta(
+    'settledCurrency',
+  );
+  @override
+  late final GeneratedColumn<String> settledCurrency = GeneratedColumn<String>(
+    'settled_currency',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _typeMeta = const VerificationMeta('type');
   @override
   late final GeneratedColumn<String> type = GeneratedColumn<String>(
@@ -163,6 +197,9 @@ class $TransactionsTable extends Transactions
   List<GeneratedColumn> get $columns => [
     id,
     amount,
+    currency,
+    settledAmount,
+    settledCurrency,
     type,
     merchant,
     note,
@@ -200,6 +237,30 @@ class $TransactionsTable extends Transactions
       );
     } else if (isInserting) {
       context.missing(_amountMeta);
+    }
+    if (data.containsKey('currency')) {
+      context.handle(
+        _currencyMeta,
+        currency.isAcceptableOrUnknown(data['currency']!, _currencyMeta),
+      );
+    }
+    if (data.containsKey('settled_amount')) {
+      context.handle(
+        _settledAmountMeta,
+        settledAmount.isAcceptableOrUnknown(
+          data['settled_amount']!,
+          _settledAmountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('settled_currency')) {
+      context.handle(
+        _settledCurrencyMeta,
+        settledCurrency.isAcceptableOrUnknown(
+          data['settled_currency']!,
+          _settledCurrencyMeta,
+        ),
+      );
     }
     if (data.containsKey('type')) {
       context.handle(
@@ -313,6 +374,18 @@ class $TransactionsTable extends Transactions
         DriftSqlType.int,
         data['${effectivePrefix}amount'],
       )!,
+      currency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency'],
+      )!,
+      settledAmount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}settled_amount'],
+      ),
+      settledCurrency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}settled_currency'],
+      ),
       type: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}type'],
@@ -373,6 +446,9 @@ class $TransactionsTable extends Transactions
 class Transaction extends DataClass implements Insertable<Transaction> {
   final String id;
   final int amount;
+  final String currency;
+  final int? settledAmount;
+  final String? settledCurrency;
   final String type;
   final String merchant;
   final String? note;
@@ -388,6 +464,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
   const Transaction({
     required this.id,
     required this.amount,
+    required this.currency,
+    this.settledAmount,
+    this.settledCurrency,
     required this.type,
     required this.merchant,
     this.note,
@@ -406,6 +485,13 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['amount'] = Variable<int>(amount);
+    map['currency'] = Variable<String>(currency);
+    if (!nullToAbsent || settledAmount != null) {
+      map['settled_amount'] = Variable<int>(settledAmount);
+    }
+    if (!nullToAbsent || settledCurrency != null) {
+      map['settled_currency'] = Variable<String>(settledCurrency);
+    }
     map['type'] = Variable<String>(type);
     map['merchant'] = Variable<String>(merchant);
     if (!nullToAbsent || note != null) {
@@ -433,6 +519,13 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     return TransactionsCompanion(
       id: Value(id),
       amount: Value(amount),
+      currency: Value(currency),
+      settledAmount: settledAmount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(settledAmount),
+      settledCurrency: settledCurrency == null && nullToAbsent
+          ? const Value.absent()
+          : Value(settledCurrency),
       type: Value(type),
       merchant: Value(merchant),
       note: note == null && nullToAbsent ? const Value.absent() : Value(note),
@@ -462,6 +555,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     return Transaction(
       id: serializer.fromJson<String>(json['id']),
       amount: serializer.fromJson<int>(json['amount']),
+      currency: serializer.fromJson<String>(json['currency']),
+      settledAmount: serializer.fromJson<int?>(json['settledAmount']),
+      settledCurrency: serializer.fromJson<String?>(json['settledCurrency']),
       type: serializer.fromJson<String>(json['type']),
       merchant: serializer.fromJson<String>(json['merchant']),
       note: serializer.fromJson<String?>(json['note']),
@@ -482,6 +578,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'amount': serializer.toJson<int>(amount),
+      'currency': serializer.toJson<String>(currency),
+      'settledAmount': serializer.toJson<int?>(settledAmount),
+      'settledCurrency': serializer.toJson<String?>(settledCurrency),
       'type': serializer.toJson<String>(type),
       'merchant': serializer.toJson<String>(merchant),
       'note': serializer.toJson<String?>(note),
@@ -500,6 +599,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
   Transaction copyWith({
     String? id,
     int? amount,
+    String? currency,
+    Value<int?> settledAmount = const Value.absent(),
+    Value<String?> settledCurrency = const Value.absent(),
     String? type,
     String? merchant,
     Value<String?> note = const Value.absent(),
@@ -515,6 +617,13 @@ class Transaction extends DataClass implements Insertable<Transaction> {
   }) => Transaction(
     id: id ?? this.id,
     amount: amount ?? this.amount,
+    currency: currency ?? this.currency,
+    settledAmount: settledAmount.present
+        ? settledAmount.value
+        : this.settledAmount,
+    settledCurrency: settledCurrency.present
+        ? settledCurrency.value
+        : this.settledCurrency,
     type: type ?? this.type,
     merchant: merchant ?? this.merchant,
     note: note.present ? note.value : this.note,
@@ -534,6 +643,13 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     return Transaction(
       id: data.id.present ? data.id.value : this.id,
       amount: data.amount.present ? data.amount.value : this.amount,
+      currency: data.currency.present ? data.currency.value : this.currency,
+      settledAmount: data.settledAmount.present
+          ? data.settledAmount.value
+          : this.settledAmount,
+      settledCurrency: data.settledCurrency.present
+          ? data.settledCurrency.value
+          : this.settledCurrency,
       type: data.type.present ? data.type.value : this.type,
       merchant: data.merchant.present ? data.merchant.value : this.merchant,
       note: data.note.present ? data.note.value : this.note,
@@ -562,6 +678,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     return (StringBuffer('Transaction(')
           ..write('id: $id, ')
           ..write('amount: $amount, ')
+          ..write('currency: $currency, ')
+          ..write('settledAmount: $settledAmount, ')
+          ..write('settledCurrency: $settledCurrency, ')
           ..write('type: $type, ')
           ..write('merchant: $merchant, ')
           ..write('note: $note, ')
@@ -582,6 +701,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
   int get hashCode => Object.hash(
     id,
     amount,
+    currency,
+    settledAmount,
+    settledCurrency,
     type,
     merchant,
     note,
@@ -601,6 +723,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
       (other is Transaction &&
           other.id == this.id &&
           other.amount == this.amount &&
+          other.currency == this.currency &&
+          other.settledAmount == this.settledAmount &&
+          other.settledCurrency == this.settledCurrency &&
           other.type == this.type &&
           other.merchant == this.merchant &&
           other.note == this.note &&
@@ -618,6 +743,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
 class TransactionsCompanion extends UpdateCompanion<Transaction> {
   final Value<String> id;
   final Value<int> amount;
+  final Value<String> currency;
+  final Value<int?> settledAmount;
+  final Value<String?> settledCurrency;
   final Value<String> type;
   final Value<String> merchant;
   final Value<String?> note;
@@ -634,6 +762,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
   const TransactionsCompanion({
     this.id = const Value.absent(),
     this.amount = const Value.absent(),
+    this.currency = const Value.absent(),
+    this.settledAmount = const Value.absent(),
+    this.settledCurrency = const Value.absent(),
     this.type = const Value.absent(),
     this.merchant = const Value.absent(),
     this.note = const Value.absent(),
@@ -651,6 +782,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
   TransactionsCompanion.insert({
     required String id,
     required int amount,
+    this.currency = const Value.absent(),
+    this.settledAmount = const Value.absent(),
+    this.settledCurrency = const Value.absent(),
     required String type,
     required String merchant,
     this.note = const Value.absent(),
@@ -676,6 +810,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
   static Insertable<Transaction> custom({
     Expression<String>? id,
     Expression<int>? amount,
+    Expression<String>? currency,
+    Expression<int>? settledAmount,
+    Expression<String>? settledCurrency,
     Expression<String>? type,
     Expression<String>? merchant,
     Expression<String>? note,
@@ -693,6 +830,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (amount != null) 'amount': amount,
+      if (currency != null) 'currency': currency,
+      if (settledAmount != null) 'settled_amount': settledAmount,
+      if (settledCurrency != null) 'settled_currency': settledCurrency,
       if (type != null) 'type': type,
       if (merchant != null) 'merchant': merchant,
       if (note != null) 'note': note,
@@ -712,6 +852,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
   TransactionsCompanion copyWith({
     Value<String>? id,
     Value<int>? amount,
+    Value<String>? currency,
+    Value<int?>? settledAmount,
+    Value<String?>? settledCurrency,
     Value<String>? type,
     Value<String>? merchant,
     Value<String?>? note,
@@ -729,6 +872,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     return TransactionsCompanion(
       id: id ?? this.id,
       amount: amount ?? this.amount,
+      currency: currency ?? this.currency,
+      settledAmount: settledAmount ?? this.settledAmount,
+      settledCurrency: settledCurrency ?? this.settledCurrency,
       type: type ?? this.type,
       merchant: merchant ?? this.merchant,
       note: note ?? this.note,
@@ -753,6 +899,15 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     }
     if (amount.present) {
       map['amount'] = Variable<int>(amount.value);
+    }
+    if (currency.present) {
+      map['currency'] = Variable<String>(currency.value);
+    }
+    if (settledAmount.present) {
+      map['settled_amount'] = Variable<int>(settledAmount.value);
+    }
+    if (settledCurrency.present) {
+      map['settled_currency'] = Variable<String>(settledCurrency.value);
     }
     if (type.present) {
       map['type'] = Variable<String>(type.value);
@@ -801,6 +956,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     return (StringBuffer('TransactionsCompanion(')
           ..write('id: $id, ')
           ..write('amount: $amount, ')
+          ..write('currency: $currency, ')
+          ..write('settledAmount: $settledAmount, ')
+          ..write('settledCurrency: $settledCurrency, ')
           ..write('type: $type, ')
           ..write('merchant: $merchant, ')
           ..write('note: $note, ')
@@ -851,6 +1009,18 @@ class $SubscriptionsTable extends Subscriptions
     false,
     type: DriftSqlType.int,
     requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyMeta = const VerificationMeta(
+    'currency',
+  );
+  @override
+  late final GeneratedColumn<String> currency = GeneratedColumn<String>(
+    'currency',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('IDR'),
   );
   static const VerificationMeta _billingCycleMeta = const VerificationMeta(
     'billingCycle',
@@ -960,6 +1130,7 @@ class $SubscriptionsTable extends Subscriptions
     id,
     name,
     amount,
+    currency,
     billingCycle,
     nextBillingDate,
     reminderDaysBefore,
@@ -1002,6 +1173,12 @@ class $SubscriptionsTable extends Subscriptions
       );
     } else if (isInserting) {
       context.missing(_amountMeta);
+    }
+    if (data.containsKey('currency')) {
+      context.handle(
+        _currencyMeta,
+        currency.isAcceptableOrUnknown(data['currency']!, _currencyMeta),
+      );
     }
     if (data.containsKey('billing_cycle')) {
       context.handle(
@@ -1101,6 +1278,10 @@ class $SubscriptionsTable extends Subscriptions
         DriftSqlType.int,
         data['${effectivePrefix}amount'],
       )!,
+      currency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency'],
+      )!,
       billingCycle: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}billing_cycle'],
@@ -1150,6 +1331,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
   final String id;
   final String name;
   final int amount;
+  final String currency;
   final String billingCycle;
   final int nextBillingDate;
   final int reminderDaysBefore;
@@ -1163,6 +1345,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     required this.id,
     required this.name,
     required this.amount,
+    required this.currency,
     required this.billingCycle,
     required this.nextBillingDate,
     required this.reminderDaysBefore,
@@ -1179,6 +1362,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     map['id'] = Variable<String>(id);
     map['name'] = Variable<String>(name);
     map['amount'] = Variable<int>(amount);
+    map['currency'] = Variable<String>(currency);
     map['billing_cycle'] = Variable<String>(billingCycle);
     map['next_billing_date'] = Variable<int>(nextBillingDate);
     map['reminder_days_before'] = Variable<int>(reminderDaysBefore);
@@ -1202,6 +1386,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       id: Value(id),
       name: Value(name),
       amount: Value(amount),
+      currency: Value(currency),
       billingCycle: Value(billingCycle),
       nextBillingDate: Value(nextBillingDate),
       reminderDaysBefore: Value(reminderDaysBefore),
@@ -1229,6 +1414,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
       amount: serializer.fromJson<int>(json['amount']),
+      currency: serializer.fromJson<String>(json['currency']),
       billingCycle: serializer.fromJson<String>(json['billingCycle']),
       nextBillingDate: serializer.fromJson<int>(json['nextBillingDate']),
       reminderDaysBefore: serializer.fromJson<int>(json['reminderDaysBefore']),
@@ -1247,6 +1433,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
       'amount': serializer.toJson<int>(amount),
+      'currency': serializer.toJson<String>(currency),
       'billingCycle': serializer.toJson<String>(billingCycle),
       'nextBillingDate': serializer.toJson<int>(nextBillingDate),
       'reminderDaysBefore': serializer.toJson<int>(reminderDaysBefore),
@@ -1263,6 +1450,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     String? id,
     String? name,
     int? amount,
+    String? currency,
     String? billingCycle,
     int? nextBillingDate,
     int? reminderDaysBefore,
@@ -1276,6 +1464,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     id: id ?? this.id,
     name: name ?? this.name,
     amount: amount ?? this.amount,
+    currency: currency ?? this.currency,
     billingCycle: billingCycle ?? this.billingCycle,
     nextBillingDate: nextBillingDate ?? this.nextBillingDate,
     reminderDaysBefore: reminderDaysBefore ?? this.reminderDaysBefore,
@@ -1293,6 +1482,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       id: data.id.present ? data.id.value : this.id,
       name: data.name.present ? data.name.value : this.name,
       amount: data.amount.present ? data.amount.value : this.amount,
+      currency: data.currency.present ? data.currency.value : this.currency,
       billingCycle: data.billingCycle.present
           ? data.billingCycle.value
           : this.billingCycle,
@@ -1323,6 +1513,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('amount: $amount, ')
+          ..write('currency: $currency, ')
           ..write('billingCycle: $billingCycle, ')
           ..write('nextBillingDate: $nextBillingDate, ')
           ..write('reminderDaysBefore: $reminderDaysBefore, ')
@@ -1341,6 +1532,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     id,
     name,
     amount,
+    currency,
     billingCycle,
     nextBillingDate,
     reminderDaysBefore,
@@ -1358,6 +1550,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
           other.id == this.id &&
           other.name == this.name &&
           other.amount == this.amount &&
+          other.currency == this.currency &&
           other.billingCycle == this.billingCycle &&
           other.nextBillingDate == this.nextBillingDate &&
           other.reminderDaysBefore == this.reminderDaysBefore &&
@@ -1373,6 +1566,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
   final Value<String> id;
   final Value<String> name;
   final Value<int> amount;
+  final Value<String> currency;
   final Value<String> billingCycle;
   final Value<int> nextBillingDate;
   final Value<int> reminderDaysBefore;
@@ -1387,6 +1581,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.amount = const Value.absent(),
+    this.currency = const Value.absent(),
     this.billingCycle = const Value.absent(),
     this.nextBillingDate = const Value.absent(),
     this.reminderDaysBefore = const Value.absent(),
@@ -1402,6 +1597,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     required String id,
     required String name,
     required int amount,
+    this.currency = const Value.absent(),
     required String billingCycle,
     required int nextBillingDate,
     this.reminderDaysBefore = const Value.absent(),
@@ -1423,6 +1619,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     Expression<String>? id,
     Expression<String>? name,
     Expression<int>? amount,
+    Expression<String>? currency,
     Expression<String>? billingCycle,
     Expression<int>? nextBillingDate,
     Expression<int>? reminderDaysBefore,
@@ -1438,6 +1635,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
       if (id != null) 'id': id,
       if (name != null) 'name': name,
       if (amount != null) 'amount': amount,
+      if (currency != null) 'currency': currency,
       if (billingCycle != null) 'billing_cycle': billingCycle,
       if (nextBillingDate != null) 'next_billing_date': nextBillingDate,
       if (reminderDaysBefore != null)
@@ -1456,6 +1654,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     Value<String>? id,
     Value<String>? name,
     Value<int>? amount,
+    Value<String>? currency,
     Value<String>? billingCycle,
     Value<int>? nextBillingDate,
     Value<int>? reminderDaysBefore,
@@ -1471,6 +1670,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
       id: id ?? this.id,
       name: name ?? this.name,
       amount: amount ?? this.amount,
+      currency: currency ?? this.currency,
       billingCycle: billingCycle ?? this.billingCycle,
       nextBillingDate: nextBillingDate ?? this.nextBillingDate,
       reminderDaysBefore: reminderDaysBefore ?? this.reminderDaysBefore,
@@ -1495,6 +1695,9 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     }
     if (amount.present) {
       map['amount'] = Variable<int>(amount.value);
+    }
+    if (currency.present) {
+      map['currency'] = Variable<String>(currency.value);
     }
     if (billingCycle.present) {
       map['billing_cycle'] = Variable<String>(billingCycle.value);
@@ -1535,6 +1738,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('amount: $amount, ')
+          ..write('currency: $currency, ')
           ..write('billingCycle: $billingCycle, ')
           ..write('nextBillingDate: $nextBillingDate, ')
           ..write('reminderDaysBefore: $reminderDaysBefore, ')
@@ -3225,6 +3429,10 @@ abstract class _$TingDatabase extends GeneratedDatabase {
     'idx_transactions_dedup_window',
     'CREATE INDEX idx_transactions_dedup_window ON transactions (amount, type, timestamp)',
   );
+  late final Index idxTransactionsTypeTimestamp = Index(
+    'idx_transactions_type_timestamp',
+    'CREATE INDEX idx_transactions_type_timestamp ON transactions (type, timestamp)',
+  );
   late final Index idxTransactionsRawHash = Index(
     'idx_transactions_raw_hash',
     'CREATE INDEX idx_transactions_raw_hash ON transactions (raw_hash)',
@@ -3254,6 +3462,7 @@ abstract class _$TingDatabase extends GeneratedDatabase {
     appConfigs,
     idxTransactionsTimestamp,
     idxTransactionsDedupWindow,
+    idxTransactionsTypeTimestamp,
     idxTransactionsRawHash,
     idxRawLogsRawHash,
     idxRawLogsExternalRef,
@@ -3265,6 +3474,9 @@ typedef $$TransactionsTableCreateCompanionBuilder =
     TransactionsCompanion Function({
       required String id,
       required int amount,
+      Value<String> currency,
+      Value<int?> settledAmount,
+      Value<String?> settledCurrency,
       required String type,
       required String merchant,
       Value<String?> note,
@@ -3283,6 +3495,9 @@ typedef $$TransactionsTableUpdateCompanionBuilder =
     TransactionsCompanion Function({
       Value<String> id,
       Value<int> amount,
+      Value<String> currency,
+      Value<int?> settledAmount,
+      Value<String?> settledCurrency,
       Value<String> type,
       Value<String> merchant,
       Value<String?> note,
@@ -3314,6 +3529,21 @@ class $$TransactionsTableFilterComposer
 
   ColumnFilters<int> get amount => $composableBuilder(
     column: $table.amount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get settledAmount => $composableBuilder(
+    column: $table.settledAmount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get settledCurrency => $composableBuilder(
+    column: $table.settledCurrency,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3397,6 +3627,21 @@ class $$TransactionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get settledAmount => $composableBuilder(
+    column: $table.settledAmount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get settledCurrency => $composableBuilder(
+    column: $table.settledCurrency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get type => $composableBuilder(
     column: $table.type,
     builder: (column) => ColumnOrderings(column),
@@ -3472,6 +3717,19 @@ class $$TransactionsTableAnnotationComposer
 
   GeneratedColumn<int> get amount =>
       $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumn<String> get currency =>
+      $composableBuilder(column: $table.currency, builder: (column) => column);
+
+  GeneratedColumn<int> get settledAmount => $composableBuilder(
+    column: $table.settledAmount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get settledCurrency => $composableBuilder(
+    column: $table.settledCurrency,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get type =>
       $composableBuilder(column: $table.type, builder: (column) => column);
@@ -3551,6 +3809,9 @@ class $$TransactionsTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<int> amount = const Value.absent(),
+                Value<String> currency = const Value.absent(),
+                Value<int?> settledAmount = const Value.absent(),
+                Value<String?> settledCurrency = const Value.absent(),
                 Value<String> type = const Value.absent(),
                 Value<String> merchant = const Value.absent(),
                 Value<String?> note = const Value.absent(),
@@ -3567,6 +3828,9 @@ class $$TransactionsTableTableManager
               }) => TransactionsCompanion(
                 id: id,
                 amount: amount,
+                currency: currency,
+                settledAmount: settledAmount,
+                settledCurrency: settledCurrency,
                 type: type,
                 merchant: merchant,
                 note: note,
@@ -3585,6 +3849,9 @@ class $$TransactionsTableTableManager
               ({
                 required String id,
                 required int amount,
+                Value<String> currency = const Value.absent(),
+                Value<int?> settledAmount = const Value.absent(),
+                Value<String?> settledCurrency = const Value.absent(),
                 required String type,
                 required String merchant,
                 Value<String?> note = const Value.absent(),
@@ -3601,6 +3868,9 @@ class $$TransactionsTableTableManager
               }) => TransactionsCompanion.insert(
                 id: id,
                 amount: amount,
+                currency: currency,
+                settledAmount: settledAmount,
+                settledCurrency: settledCurrency,
                 type: type,
                 merchant: merchant,
                 note: note,
@@ -3645,6 +3915,7 @@ typedef $$SubscriptionsTableCreateCompanionBuilder =
       required String id,
       required String name,
       required int amount,
+      Value<String> currency,
       required String billingCycle,
       required int nextBillingDate,
       Value<int> reminderDaysBefore,
@@ -3661,6 +3932,7 @@ typedef $$SubscriptionsTableUpdateCompanionBuilder =
       Value<String> id,
       Value<String> name,
       Value<int> amount,
+      Value<String> currency,
       Value<String> billingCycle,
       Value<int> nextBillingDate,
       Value<int> reminderDaysBefore,
@@ -3694,6 +3966,11 @@ class $$SubscriptionsTableFilterComposer
 
   ColumnFilters<int> get amount => $composableBuilder(
     column: $table.amount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currency => $composableBuilder(
+    column: $table.currency,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3767,6 +4044,11 @@ class $$SubscriptionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get billingCycle => $composableBuilder(
     column: $table.billingCycle,
     builder: (column) => ColumnOrderings(column),
@@ -3830,6 +4112,9 @@ class $$SubscriptionsTableAnnotationComposer
 
   GeneratedColumn<int> get amount =>
       $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumn<String> get currency =>
+      $composableBuilder(column: $table.currency, builder: (column) => column);
 
   GeneratedColumn<String> get billingCycle => $composableBuilder(
     column: $table.billingCycle,
@@ -3905,6 +4190,7 @@ class $$SubscriptionsTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<int> amount = const Value.absent(),
+                Value<String> currency = const Value.absent(),
                 Value<String> billingCycle = const Value.absent(),
                 Value<int> nextBillingDate = const Value.absent(),
                 Value<int> reminderDaysBefore = const Value.absent(),
@@ -3919,6 +4205,7 @@ class $$SubscriptionsTableTableManager
                 id: id,
                 name: name,
                 amount: amount,
+                currency: currency,
                 billingCycle: billingCycle,
                 nextBillingDate: nextBillingDate,
                 reminderDaysBefore: reminderDaysBefore,
@@ -3935,6 +4222,7 @@ class $$SubscriptionsTableTableManager
                 required String id,
                 required String name,
                 required int amount,
+                Value<String> currency = const Value.absent(),
                 required String billingCycle,
                 required int nextBillingDate,
                 Value<int> reminderDaysBefore = const Value.absent(),
@@ -3949,6 +4237,7 @@ class $$SubscriptionsTableTableManager
                 id: id,
                 name: name,
                 amount: amount,
+                currency: currency,
                 billingCycle: billingCycle,
                 nextBillingDate: nextBillingDate,
                 reminderDaysBefore: reminderDaysBefore,

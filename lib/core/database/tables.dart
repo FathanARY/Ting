@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart';
 
-/// Canonical Drift table definitions matching docs/PRD.md Section 7.
-/// All monetary values are whole-integer IDR (`IntColumn`).
+/// Canonical Drift table definitions matching docs/PRD.md Section 7 (Schema v2).
+/// All monetary values are integer minor units (`IntColumn`, zero floats).
 /// All timestamps are UTC epoch milliseconds (`IntColumn`).
 
 @TableIndex(name: 'idx_transactions_timestamp', columns: {#timestamp})
@@ -9,10 +9,17 @@ import 'package:drift/drift.dart';
   name: 'idx_transactions_dedup_window',
   columns: {#amount, #type, #timestamp},
 )
+@TableIndex(
+  name: 'idx_transactions_type_timestamp',
+  columns: {#type, #timestamp},
+)
 @TableIndex(name: 'idx_transactions_raw_hash', columns: {#rawHash})
 class Transactions extends Table {
   TextColumn get id => text()();
   IntColumn get amount => integer()();
+  TextColumn get currency => text().withDefault(const Constant('IDR'))();
+  IntColumn get settledAmount => integer().nullable()();
+  TextColumn get settledCurrency => text().nullable()();
   TextColumn get type => text()(); // 'expense' | 'income'
   TextColumn get merchant => text()();
   TextColumn get note => text().nullable()();
@@ -41,6 +48,7 @@ class Subscriptions extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
   IntColumn get amount => integer()();
+  TextColumn get currency => text().withDefault(const Constant('IDR'))();
   TextColumn get billingCycle => text()(); // 'weekly' | 'monthly' | 'yearly'
   IntColumn get nextBillingDate => integer()();
   IntColumn get reminderDaysBefore =>

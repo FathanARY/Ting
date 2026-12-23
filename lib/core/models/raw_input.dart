@@ -35,12 +35,15 @@ class ParsedTransaction {
     required this.merchant,
     required this.sourceApp,
     required this.timestamp,
+    this.currency = 'IDR',
     this.confidence = 1.0,
     this.matchedTemplate,
   });
 
-  /// Strictly whole-integer Indonesian Rupiah (`> 0`).
+  /// Strictly integer minor units (`> 0`) for [currency]
+  /// (e.g., whole Rupiah for `IDR`, cents for `USD`/`SGD`/`EUR`).
   final int amount;
+  final String currency;
   final TransactionType type;
   final String merchant;
   final String sourceApp;
@@ -114,11 +117,17 @@ class DedupCandidate {
     required this.merchant,
     required this.sourceApp,
     required this.timestampMs,
+    this.currency = 'IDR',
+    this.settledAmount,
+    this.settledCurrency,
     this.rawHash,
   });
 
   final String id;
   final int amount;
+  final String currency;
+  final int? settledAmount;
+  final String? settledCurrency;
   final TransactionType type;
   final String merchant;
   final String sourceApp;
